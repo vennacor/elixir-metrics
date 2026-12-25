@@ -14,6 +14,7 @@ defmodule VennacorMetrics.Instance do
   def init(config) do
     %{instance: instance, registry: registry} = config = config.()
     Process.flag(:trap_exit, true)
+    stop_previous(config(instance))
     cleanup(instance)
 
     metrics = Map.values(config.metrics)
@@ -21,7 +22,7 @@ defmodule VennacorMetrics.Instance do
 
     case Local.taken_name(registry, collectors, Enum.map(metrics, & &1.full_name)) do
       nil ->
-        config = Map.put(config, :collectors, collectors)
+        config = Map.merge(config, %{collectors: collectors, owner: self()})
         :persistent_term.put({__MODULE__, instance}, config)
         Local.register(registry, metrics, collectors)
         {:ok, instance}
@@ -32,7 +33,22 @@ defmodule VennacorMetrics.Instance do
   end
 
   @impl true
-  def terminate(_reason, instance), do: cleanup(instance)
+  def terminate(_reason, instance) do
+    owner = self()
+    if match?(%{owner: ^owner}, config(instance)), do: cleanup(instance)
+  end
+
+  # After its supervisor was killed, a process can still be busy ending.
+  defp stop_previous(nil), do: :ok
+
+  defp stop_previous(%{owner: owner}) do
+    monitor = Process.monitor(owner)
+    Process.exit(owner, :kill)
+
+    receive do
+      {:DOWN, ^monitor, _, _, _} -> :ok
+    end
+  end
 
   defp cleanup(instance) do
     if config = config(instance) do

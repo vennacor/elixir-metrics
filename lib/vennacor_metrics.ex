@@ -45,15 +45,21 @@ defmodule VennacorMetrics do
 
   @doc "Returns the child specification to start the library in a supervision tree."
   @spec child_spec(keyword()) :: Supervisor.child_spec()
-  def child_spec(options),
-    do: %{id: __MODULE__, start: {__MODULE__, :start_link, [options]}, type: :supervisor}
+  def child_spec(options) do
+    # A supervisor logs the arguments of its children. A function hides the settings.
+    start = {__MODULE__, :start_link, [fn -> options end, __MODULE__]}
+    %{id: __MODULE__, start: start, type: :supervisor}
+  end
 
   @doc "Starts the library. Returns `{:error, message}` when a setting or definition cannot work."
   @spec start_link(keyword()) :: Supervisor.on_start()
   def start_link(options), do: start_link(options, __MODULE__)
 
   @doc false
-  @spec start_link(keyword(), atom()) :: Supervisor.on_start()
+  @spec start_link(keyword() | (-> keyword()), atom()) :: Supervisor.on_start()
+  def start_link(options, instance) when is_function(options, 0),
+    do: start_link(options.(), instance)
+
   def start_link(options, instance) do
     with {:ok, config} <- Settings.check(options, instance) do
       supervisor = [
@@ -63,7 +69,6 @@ defmodule VennacorMetrics do
         max_seconds: 1
       ]
 
-      # A supervisor logs the arguments of its children. A function hides the settings.
       case Supervisor.start_link([{Instance, fn -> config end}], supervisor) do
         {:error, {:shutdown, {:failed_to_start_child, Instance, message}}} -> {:error, message}
         started -> started

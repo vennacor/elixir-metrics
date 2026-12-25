@@ -24,6 +24,11 @@ defmodule VennacorMetrics.LocalTest do
     end
   end
 
+  defmodule ForwardingHandler do
+    def log(%{msg: {:report, report}}, %{config: pid}), do: send(pid, {:logged, report})
+    def log(_event, _config), do: :ok
+  end
+
   defmodule BrokenCollector do
     def collect_mf(_registry, _callback), do: exit(:broken)
     def deregister_cleanup(_registry), do: :ok
@@ -344,10 +349,28 @@ defmodule VennacorMetrics.LocalTest do
       on_exit(fn -> :logger.remove_handler(:recording) end)
 
       task = Task.async(fn -> VennacorMetrics.inc(:first_mistake) end)
-      assert Task.await(task, 30_000) == :ok
+      assert Task.await(task, 1000) == :ok
 
-      assert :ets.info(Report, :size) == 1000
-      assert lines() == ["logged_total 1000"]
+      assert [{"unknown metric [first_mistake]", _}] = :ets.tab2list(Report)
+      assert lines() == ["logged_total 1"]
+
+      assert capture_log(fn -> VennacorMetrics.inc(:second_mistake) end) =~ "second_mistake"
+      assert lines() == ["logged_total 2"]
+    end
+
+    test "made by a log handler end after the library's application stopped" do
+      on_exit(fn -> {:ok, _} = Application.ensure_all_started(:vennacor_metrics) end)
+      :ok = Application.stop(:vennacor_metrics)
+      :ok = :logger.add_handler(:recording, RecordingHandler, %{})
+      on_exit(fn -> :logger.remove_handler(:recording) end)
+
+      log =
+        capture_log(fn ->
+          task = Task.async(fn -> for _ <- 1..2, do: VennacorMetrics.inc(:open) end)
+          assert Task.await(task, 1000) == [:ok, :ok]
+        end)
+
+      assert length(String.split(log, @not_running)) == 3
     end
   end
 
@@ -459,6 +482,66 @@ defmodule VennacorMetrics.LocalTest do
       {:ok, child} = :supervisor.get_childspec(supervisor, VennacorMetrics.Instance)
 
       refute inspect(child, limit: :infinity, printable_limit: :infinity) =~ "secret"
+    end
+
+    test "keeps the settings out of the reports of the app's supervisor" do
+      options = [metrics: [counter("1st", "")], default_labels: [env: "secret"]]
+      child = VennacorMetrics.child_spec(options)
+      refute inspect(child, limit: :infinity, printable_limit: :infinity) =~ "secret"
+
+      Process.flag(:trap_exit, true)
+      :ok = :logger.add_handler(:forwarding, ForwardingHandler, %{config: self()})
+      on_exit(fn -> :logger.remove_handler(:forwarding) end)
+      %{filters: filters} = :logger.get_primary_config()
+      :ok = :logger.set_primary_config(:filters, [])
+      on_exit(fn -> :logger.set_primary_config(:filters, filters) end)
+
+      assert {:error, _} = Supervisor.start_link([child], strategy: :one_for_one)
+      assert_receive {:logged, %{label: {:supervisor, :start_error}} = report}
+      report = inspect(report, limit: :infinity, printable_limit: :infinity)
+      assert report =~ "invalid metric name [1st]"
+      refute report =~ "secret"
+    end
+
+    test "is not undone by a process of a killed supervisor that ends late" do
+      children = [{VennacorMetrics, metrics: [gauge(:open, "")]}]
+
+      app =
+        start_supervised!(%{
+          id: :app,
+          start: {Supervisor, :start_link, [children, [strategy: :one_for_one]]},
+          type: :supervisor
+        })
+
+      [{_, supervisor, _, _}] = Supervisor.which_children(app)
+      [{_, late, _, _}] = Supervisor.which_children(supervisor)
+      ended = Process.monitor(late)
+      :erlang.suspend_process(late)
+      Process.exit(supervisor, :kill)
+      restarted = wait_for_restart(supervisor)
+
+      try do
+        :erlang.resume_process(late)
+      rescue
+        ArgumentError -> :already_ended
+      end
+
+      assert_receive {:DOWN, ^ended, _, _, _}
+      assert Process.whereis(VennacorMetrics) == restarted
+      assert lines() == ["open 0"]
+      VennacorMetrics.inc(:open)
+      assert lines() == ["open 1"]
+    end
+
+    defp wait_for_restart(old, attempts \\ 200) do
+      with pid when is_pid(pid) and pid != old <- Process.whereis(VennacorMetrics),
+           [{_, child, _, _}] when is_pid(child) <- Supervisor.which_children(pid) do
+        pid
+      else
+        _ when attempts > 0 ->
+          Process.sleep(10)
+          wait_for_restart(old, attempts - 1)
+      end
     end
 
     test "runs several instances side by side" do

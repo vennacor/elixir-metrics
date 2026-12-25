@@ -4,19 +4,28 @@ defmodule VennacorMetrics.Report do
 
   @hour 3600
   @limit 1000
+  @logging {__MODULE__, :logging}
 
   @spec create_table(atom()) :: atom()
   def create_table(table \\ __MODULE__), do: :ets.new(table, [:named_table, :public])
 
   @spec report(String.t(), integer(), atom()) :: :ok
   def report(message, now \\ System.monotonic_time(:second), table \\ __MODULE__) do
-    if remember(table, message, now), do: Logger.error(message)
+    if not Process.get(@logging, false) and remember(table, message, now), do: log(message)
     :ok
   end
 
   @spec mistake(%{mistakes: :raise | :report}, String.t()) :: :ok
   def mistake(%{mistakes: :raise}, message), do: raise(ArgumentError, message)
   def mistake(%{mistakes: :report}, message), do: report(message)
+
+  # A log handler that reports would otherwise call itself without end.
+  defp log(message) do
+    Process.put(@logging, true)
+    Logger.error(message)
+  after
+    Process.delete(@logging)
+  end
 
   defp remember(table, message, now) do
     case :ets.lookup(table, message) do

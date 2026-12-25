@@ -57,6 +57,13 @@ defmodule VennacorMetrics.PlugTest do
     refute call(conn(:get, "/metrics"), instance, path: "/internal/metrics").halted
   end
 
+  test "answers with a trailing slash too", %{instance: instance} do
+    conn = call(conn(:get, "/metrics/"), instance)
+
+    assert conn.status == 200
+    assert conn.halted
+  end
+
   test "takes the path after the script name", %{instance: instance} do
     forwarded = %{conn(:get, "/in/metrics") | script_name: ["in"], path_info: ["metrics"]}
 
