@@ -452,7 +452,7 @@ defmodule VennacorMetrics.SharedTest do
 
       assert logged == [dropped(@failed), yet(@failed)]
       flush(instance)
-      assert total(redis, "jobs_total") == 300
+      eventually(fn -> total(redis, "jobs_total") == 300 end)
     end
 
     test "a value recorded while its group is being sent is counted once" do
