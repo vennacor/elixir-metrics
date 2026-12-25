@@ -232,7 +232,9 @@ exits. The time runs from this line until the answer starts, so a long download 
 first byte. If your error page itself fails, `status` is the one that the page was for.
 
 With `debug_errors: true`, which Phoenix sets in `dev`, missing pages, throws, exits and
-unreadable bodies are not recorded, because Phoenix then sends no event for them.
+unreadable bodies are not recorded, because Phoenix then sends no event for them. With any setting,
+a request is not recorded if the controller returns the `conn` without sending an answer: the server
+then answers with status 500 itself, and Phoenix sends no event for that either.
 
 Requests that [`VennacorMetrics.Plug`](#serving-the-metrics) answers are not recorded. To leave out
 other paths, give them in full:
