@@ -142,7 +142,8 @@ metric without the `shared` settings.
 
 Recording never waits for Redis. It adds to totals in memory, and one process sends them every
 second. While Redis cannot be reached, or refuses the login, the totals stay in memory and are sent
-once it answers again. The start does not need Redis either.
+once it answers again. If a lookup of its host name hangs, that can be about half a minute later. The
+start does not need Redis either.
 
 Some values can still be lost:
 
@@ -232,7 +233,9 @@ exits. The time runs from this line until the answer starts, so a long download 
 first byte. If your error page itself fails, `status` is the one that the page was for.
 
 With `debug_errors: true`, which Phoenix sets in `dev`, missing pages, throws, exits and
-unreadable bodies are not recorded, because Phoenix then sends no event for them.
+unreadable bodies are not recorded, because Phoenix then sends no event for them. With any setting,
+a request is not recorded if the controller returns the `conn` without sending an answer: the server
+then answers with status 500 itself, and Phoenix sends no event for that either.
 
 Requests that [`VennacorMetrics.Plug`](#serving-the-metrics) answers are not recorded. To leave out
 other paths, give them in full:
@@ -461,6 +464,10 @@ cannot be `async`.
 
 What a fake catches changes no real metric, and `render/0` does not show it. A mistake that cannot
 raise, such as one in `time` when the function itself fails, fails the test at its end.
+
+## Demo
+
+[`demo/`](demo/README.md) is a Django shop and an Elixir worker that add up one counter through Redis.
 
 ## License
 
