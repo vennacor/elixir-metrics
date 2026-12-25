@@ -117,7 +117,8 @@ defmodule VennacorMetrics.Testing do
 
     expected = Enum.map(options[:labels], &expected(metric, &1))
 
-    for %{operation: ^operation, name: ^name} = call <- calls(instance),
+    for %{operation: ^operation} = call <- calls(instance),
+        call.name == metric.name,
         Enum.all?(expected, fn {label, value} -> call.labels[label] == value end),
         do: call.value
   end

@@ -1,0 +1,208 @@
+# HELP pevren_agents_run_tool_calls 
+# TYPE pevren_agents_run_tool_calls histogram
+pevren_agents_run_tool_calls_bucket{le="0"} 0
+pevren_agents_run_tool_calls_bucket{le="1"} 0
+pevren_agents_run_tool_calls_bucket{le="2"} 0
+pevren_agents_run_tool_calls_bucket{le="5"} 0
+pevren_agents_run_tool_calls_bucket{le="10"} 1
+pevren_agents_run_tool_calls_bucket{le="25"} 1
+pevren_agents_run_tool_calls_bucket{le="50"} 1
+pevren_agents_run_tool_calls_bucket{le="100"} 1
+pevren_agents_run_tool_calls_bucket{le="+Inf"} 1
+pevren_agents_run_tool_calls_sum 6
+pevren_agents_run_tool_calls_count 1
+# HELP pevren_agents_run_duration_milliseconds 
+# TYPE pevren_agents_run_duration_milliseconds histogram
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="10"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="25"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="50"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="100"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="250"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="500"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="1000"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="2500"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="5000"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="10000"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="30000"} 0
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="60000"} 1
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="300000"} 1
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="600000"} 1
+pevren_agents_run_duration_milliseconds_bucket{status="done",le="+Inf"} 1
+pevren_agents_run_duration_milliseconds_sum{status="done"} 45000
+pevren_agents_run_duration_milliseconds_count{status="done"} 1
+# HELP pevren_agents_run_count 
+# TYPE pevren_agents_run_count counter
+pevren_agents_run_count{status="done"} 1
+# HELP pevren_source_consecutive_failures_count 
+# TYPE pevren_source_consecutive_failures_count gauge
+pevren_source_consecutive_failures_count{connector_type="git",source_id="source-1"} 0
+# HELP pevren_source_last_success_age_seconds 
+# TYPE pevren_source_last_success_age_seconds gauge
+pevren_source_last_success_age_seconds{connector_type="git",source_id="source-1"} 90
+# HELP pevren_search_embedding_backlog_count 
+# TYPE pevren_search_embedding_backlog_count gauge
+pevren_search_embedding_backlog_count 17
+# HELP pevren_ai_chat_completion_tokens_total 
+# TYPE pevren_ai_chat_completion_tokens_total counter
+pevren_ai_chat_completion_tokens_total{provider_type="local"} 20
+# HELP pevren_ai_chat_prompt_tokens_total 
+# TYPE pevren_ai_chat_prompt_tokens_total counter
+pevren_ai_chat_prompt_tokens_total{provider_type="local"} 100
+# HELP pevren_ai_rerank_error_count 
+# TYPE pevren_ai_rerank_error_count counter
+pevren_ai_rerank_error_count{error_reason="timeout",provider_type="local"} 1
+# HELP pevren_ai_rerank_duration_milliseconds 
+# TYPE pevren_ai_rerank_duration_milliseconds histogram
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="10"} 0
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="25"} 0
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="50"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="100"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="250"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="500"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="1000"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="2500"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="5000"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="10000"} 1
+pevren_ai_rerank_duration_milliseconds_bucket{provider_type="local",le="+Inf"} 1
+pevren_ai_rerank_duration_milliseconds_sum{provider_type="local"} 40.0
+pevren_ai_rerank_duration_milliseconds_count{provider_type="local"} 1
+# HELP pevren_ai_embedding_error_count 
+# TYPE pevren_ai_embedding_error_count counter
+pevren_ai_embedding_error_count{error_reason="timeout",provider_type="local"} 1
+# HELP pevren_ai_embedding_duration_milliseconds 
+# TYPE pevren_ai_embedding_duration_milliseconds histogram
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="10"} 0
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="25"} 0
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="50"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="100"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="250"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="500"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="1000"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="2500"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="5000"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="10000"} 1
+pevren_ai_embedding_duration_milliseconds_bucket{provider_type="local",le="+Inf"} 1
+pevren_ai_embedding_duration_milliseconds_sum{provider_type="local"} 40.0
+pevren_ai_embedding_duration_milliseconds_count{provider_type="local"} 1
+# HELP pevren_ai_chat_error_count 
+# TYPE pevren_ai_chat_error_count counter
+pevren_ai_chat_error_count{error_reason="timeout",provider_type="local"} 1
+# HELP pevren_ai_chat_duration_milliseconds 
+# TYPE pevren_ai_chat_duration_milliseconds histogram
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="10"} 0
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="25"} 0
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="50"} 0
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="100"} 0
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="250"} 0
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="500"} 0
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="1000"} 1
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="2500"} 1
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="5000"} 1
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="10000"} 1
+pevren_ai_chat_duration_milliseconds_bucket{provider_type="local",le="+Inf"} 1
+pevren_ai_chat_duration_milliseconds_sum{provider_type="local"} 800.0
+pevren_ai_chat_duration_milliseconds_count{provider_type="local"} 1
+# HELP pevren_search_total_duration_milliseconds 
+# TYPE pevren_search_total_duration_milliseconds histogram
+pevren_search_total_duration_milliseconds_bucket{le="10"} 0
+pevren_search_total_duration_milliseconds_bucket{le="25"} 1
+pevren_search_total_duration_milliseconds_bucket{le="50"} 2
+pevren_search_total_duration_milliseconds_bucket{le="100"} 2
+pevren_search_total_duration_milliseconds_bucket{le="250"} 2
+pevren_search_total_duration_milliseconds_bucket{le="500"} 2
+pevren_search_total_duration_milliseconds_bucket{le="1000"} 2
+pevren_search_total_duration_milliseconds_bucket{le="2500"} 2
+pevren_search_total_duration_milliseconds_bucket{le="5000"} 2
+pevren_search_total_duration_milliseconds_bucket{le="10000"} 2
+pevren_search_total_duration_milliseconds_bucket{le="+Inf"} 2
+pevren_search_total_duration_milliseconds_sum 56
+pevren_search_total_duration_milliseconds_count 2
+# HELP pevren_search_vector_duration_milliseconds 
+# TYPE pevren_search_vector_duration_milliseconds histogram
+pevren_search_vector_duration_milliseconds_bucket{le="10"} 0
+pevren_search_vector_duration_milliseconds_bucket{le="25"} 0
+pevren_search_vector_duration_milliseconds_bucket{le="50"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="100"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="250"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="500"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="1000"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="2500"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="5000"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="10000"} 1
+pevren_search_vector_duration_milliseconds_bucket{le="+Inf"} 1
+pevren_search_vector_duration_milliseconds_sum 30
+pevren_search_vector_duration_milliseconds_count 1
+# HELP pevren_search_lexical_duration_milliseconds 
+# TYPE pevren_search_lexical_duration_milliseconds histogram
+pevren_search_lexical_duration_milliseconds_bucket{le="10"} 1
+pevren_search_lexical_duration_milliseconds_bucket{le="25"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="50"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="100"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="250"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="500"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="1000"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="2500"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="5000"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="10000"} 2
+pevren_search_lexical_duration_milliseconds_bucket{le="+Inf"} 2
+pevren_search_lexical_duration_milliseconds_sum 20
+pevren_search_lexical_duration_milliseconds_count 2
+# HELP pevren_events_outbox_oldest_pending_age_seconds 
+# TYPE pevren_events_outbox_oldest_pending_age_seconds gauge
+pevren_events_outbox_oldest_pending_age_seconds 5
+# HELP pevren_events_outbox_pending_count 
+# TYPE pevren_events_outbox_pending_count gauge
+pevren_events_outbox_pending_count 1
+# HELP pevren_events_outbox_size_bytes 
+# TYPE pevren_events_outbox_size_bytes gauge
+pevren_events_outbox_size_bytes 8192
+# HELP pevren_oban_queue_oldest_age_seconds 
+# TYPE pevren_oban_queue_oldest_age_seconds gauge
+pevren_oban_queue_oldest_age_seconds{queue="default"} 60
+# HELP pevren_oban_queue_depth 
+# TYPE pevren_oban_queue_depth gauge
+pevren_oban_queue_depth{queue="default"} 4
+# HELP pevren_collaboration_session_count 
+# TYPE pevren_collaboration_session_count gauge
+pevren_collaboration_session_count 2
+# HELP pevren_channel_open_count 
+# TYPE pevren_channel_open_count gauge
+pevren_channel_open_count 3
+# HELP pevren_channel_leave_count 
+# TYPE pevren_channel_leave_count counter
+pevren_channel_leave_count{channel="Page.Channel"} 1
+# HELP pevren_channel_join_count 
+# TYPE pevren_channel_join_count counter
+pevren_channel_join_count{channel="Page.Channel",result="ok"} 1
+# HELP pevren_http_request_count 
+# TYPE pevren_http_request_count counter
+pevren_http_request_count{route="/pages/:id",status="200"} 1
+pevren_http_request_count{route="/pages/:id",status="404"} 1
+# HELP pevren_http_request_duration_milliseconds 
+# TYPE pevren_http_request_duration_milliseconds histogram
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="10"} 0
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="25"} 0
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="50"} 0
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="100"} 0
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="250"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="500"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="1000"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="2500"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="5000"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="10000"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="200",le="+Inf"} 1
+pevren_http_request_duration_milliseconds_sum{route="/pages/:id",status="200"} 120.0
+pevren_http_request_duration_milliseconds_count{route="/pages/:id",status="200"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="10"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="25"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="50"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="100"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="250"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="500"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="1000"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="2500"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="5000"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="10000"} 1
+pevren_http_request_duration_milliseconds_bucket{route="/pages/:id",status="404",le="+Inf"} 1
+pevren_http_request_duration_milliseconds_sum{route="/pages/:id",status="404"} 7.0
+pevren_http_request_duration_milliseconds_count{route="/pages/:id",status="404"} 1

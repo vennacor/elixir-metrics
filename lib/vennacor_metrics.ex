@@ -34,6 +34,7 @@ defmodule VennacorMetrics do
     * `:shared` - the settings of shared metrics, which several apps add up in Redis:
       `:url`, `:namespace`, `:prefix`, `:default_labels`, `:max_series`, `:max_series_for` and
       `:send`. The README explains them.
+    * `:telemetry` - a list of `Telemetry.Metrics` definitions to record. The README explains them.
   """
 
   alias VennacorMetrics.Fake

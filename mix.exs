@@ -11,6 +11,7 @@ defmodule VennacorMetrics.MixProject do
       description: "Records Prometheus metrics without breaking the app.",
       consolidate_protocols: Mix.env() != :test,
       elixirc_paths: if(Mix.env() == :test, do: ["lib", "test/support"], else: ["lib"]),
+      test_ignore_filters: [~r"^test/fixtures/"],
       deps: deps(),
       package: package(),
       source_url: @source_url
@@ -25,6 +26,8 @@ defmodule VennacorMetrics.MixProject do
     [
       {:prometheus, "~> 6.1"},
       {:redix, "~> 1.10"},
+      {:telemetry, "~> 1.0"},
+      {:telemetry_metrics, "~> 1.0"},
       {:plug, "~> 1.16", optional: true},
       {:jason, "~> 1.4", only: :test}
     ]

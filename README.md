@@ -201,6 +201,51 @@ tests too, and `send: false` turns sending off anywhere.
 - a host name that has only an IPv6 address; an IPv6 address itself, as in `redis://[::1]`, works
 - reading, serving, pruning or wiping the shared totals
 
+## Telemetry definitions
+
+If your app has `Telemetry.Metrics` definitions, for example from `MyAppWeb.Telemetry` in Phoenix, give
+them as `telemetry`. The library then records their events itself, and you need no other reporter:
+
+```elixir
+import Telemetry.Metrics
+
+{VennacorMetrics,
+ namespace: "mailer",
+ telemetry: [
+   counter("phoenix.endpoint.stop.duration", tags: [:method], tag_values: &%{method: &1.conn.method}),
+   distribution("mailer.repo.query.queue_time",
+     unit: {:native, :second},
+     reporter_options: [buckets: [0.01, 0.1, 1]]
+   )
+ ]}
+```
+
+| Definition | Metric |
+| --- | --- |
+| `counter` | A counter that adds 1 for each event, whatever the event measures |
+| `sum` | A counter, which refuses negative values. With `reporter_options: [prometheus_type: :gauge]`, a gauge that can go down |
+| `last_value` | A gauge |
+| `distribution` | A histogram with `reporter_options: [buckets: [...]]`, or the default buckets |
+| `summary` | None. Summaries are skipped, and one report at the start names them |
+
+The name is that of the definition with `_` between the parts, such as
+`mailer_repo_query_queue_time`. It does not get your namespace. The tags become the labels, and the
+default labels are added after them.
+`keep`, `drop`, `tag_values` and `unit` work as in `Telemetry.Metrics`. The rules for names, labels and
+help texts above also hold here. `tags` must be a list: a function there stops the start.
+
+Definitions with the same name share one metric if their type, labels and buckets agree, also with one
+in `metrics`. Otherwise the start fails. Each definition records by itself, so the same `counter` twice
+counts every event twice.
+
+An event without the measurement is skipped without a report, because Ecto, for example, leaves out
+`idle_time` when there is none. The same goes for a measurement function that returns `nil`. So a
+misspelled measurement shows only as a metric without values. A `counter` counts such events too.
+
+If one of the functions fails, a tag is missing or a value is not a number, only that value is lost.
+This is reported and never raises, whatever `mistakes` is, and later events are still recorded. A
+[fake](#testing) catches events too, and then such a mistake fails the test at its end.
+
 ## Serving the metrics
 
 `VennacorMetrics.Plug` serves the metrics on one path. In Phoenix, put it in the endpoint, above the
@@ -284,9 +329,9 @@ end
 | `assert_observed(name, times: count)` | It observed exactly `count` values |
 | `assert_nothing_recorded()` | Nothing was recorded |
 
-Give names without the namespace. All but the last also take `labels`, with any of the metric's own
-labels. Without them, every series counts. An assertion about a metric or label that does not exist
-fails.
+Give names without the namespace. The names of telemetry definitions have none. All but the last also
+take `labels`, with any of the metric's own labels. Without them, every series counts. An assertion
+about a metric or label that does not exist fails.
 
 The fake catches the test process, its tasks, and processes such as a `GenServer` that it starts, also
 with `start_supervised`. So tests with a fake can run at the same time. It does not catch a process

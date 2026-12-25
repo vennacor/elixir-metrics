@@ -4,6 +4,7 @@ defmodule VennacorMetrics.Settings do
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Metric
   alias VennacorMetrics.Shared
+  alias VennacorMetrics.Telemetry.Definitions
   alias VennacorMetrics.Text
 
   @settings [
@@ -14,7 +15,8 @@ defmodule VennacorMetrics.Settings do
     :mistakes,
     :vm_metrics,
     :registry,
-    :shared
+    :shared,
+    :telemetry
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
   @largest 1.7976931348623157e308
@@ -42,13 +44,17 @@ defmodule VennacorMetrics.Settings do
 
     shared = shared(Keyword.get(options, :shared), instance)
 
+    telemetry = Keyword.get(options, :telemetry, [])
+    ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
+
     %{
       instance: instance,
       registry: registry,
       mistakes: mistakes,
       vm_metrics: vm_metrics,
       shared: shared,
-      metrics: metrics(options, shared)
+      telemetry: telemetry,
+      metrics: metrics(options, shared, Definitions.convert(telemetry))
     }
   end
 
@@ -61,7 +67,7 @@ defmodule VennacorMetrics.Settings do
     end
   end
 
-  defp metrics(options, shared) do
+  defp metrics(options, shared, telemetry) do
     defaults = %{
       namespace: namespace(Keyword.get(options, :namespace, ""), "namespace"),
       labels: default_labels(Keyword.get(options, :default_labels, []), "default label"),
@@ -71,26 +77,35 @@ defmodule VennacorMetrics.Settings do
     definitions = Keyword.get(options, :metrics, [])
     ensure(proper_list?(definitions), "metrics must be a list of definitions")
 
-    Enum.reduce(definitions, %{}, fn definition, metrics ->
-      metric = metric(definition, defaults, shared)
-      first = Map.get(metrics, metric.name, metric)
-
-      ensure(
-        %{first | help: metric.help} == metric,
-        "metric [#{metric.name}] is already defined differently"
-      )
-
-      Map.put(metrics, metric.name, first)
-    end)
+    (Enum.map(definitions, &metric(&1, defaults, shared)) ++
+       Enum.map(telemetry, &metric(&1, %{defaults | namespace: ""}, shared)))
+    |> Enum.reduce(%{}, &add/2)
     |> check_series()
     |> check_shared(shared)
   end
 
+  defp add(metric, metrics) do
+    first =
+      metrics[metric.name] || Enum.find(Map.values(metrics), metric, &same_name?(&1, metric))
+
+    ensure(
+      %{first | name: metric.name, help: metric.help} == metric,
+      "metric [#{metric.name}] is already defined differently"
+    )
+
+    Map.put(metrics, metric.name, first)
+  end
+
+  defp same_name?(one, other),
+    do: {one.shared, one.full_name} == {other.shared, other.full_name}
+
   defp check_series(metrics) do
-    for {name, %{kind: :histogram, shared: shared}} <- metrics,
-        series <- ["#{name}_bucket", "#{name}_count", "#{name}_sum"],
-        match?(%{^series => %{shared: ^shared}}, metrics),
-        do: invalid("metric [#{series}] has the name of a series of histogram [#{name}]")
+    for {_, %{kind: :histogram} = histogram} <- metrics,
+        suffix <- ["_bucket", "_count", "_sum"],
+        series = %{histogram | full_name: histogram.full_name <> suffix},
+        {name, metric} <- metrics,
+        same_name?(series, metric),
+        do: invalid("metric [#{name}] has the name of a series of histogram [#{histogram.name}]")
 
     metrics
   end
