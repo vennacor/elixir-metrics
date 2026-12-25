@@ -396,16 +396,16 @@ defmodule VennacorMetrics.TestingInSuiteTest do
         Testing.fake()
         Process.register(self(), unquote(own))
         send(:suite, {:ready, self()})
-        assert_receive :go, 5000
+        assert_receive :go
 
         VennacorMetrics.inc(:jobs_total, queue: unquote(own))
         send(unquote(other), :recorded)
-        assert_receive :recorded, 5000
+        assert_receive :recorded
 
         Testing.assert_incremented(:jobs_total, by: 1)
         Testing.assert_incremented(:jobs_total, by: 1, labels: [queue: unquote(own)])
         send(unquote(other), :checked)
-        assert_receive :checked, 5000
+        assert_receive :checked
       end
     end
   end
@@ -450,6 +450,10 @@ defmodule VennacorMetrics.TestingInSuiteTest do
   end
 
   defp run(modules) do
+    outer = Keyword.take(ExUnit.configuration(), [:max_cases, :trace])
+    on_exit(fn -> ExUnit.configure(outer) end)
+    ExUnit.configure(max_cases: 2, trace: false)
+
     {result, output} = with_io(fn -> ExUnit.run(modules) end)
     {Map.take(result, [:total, :failures]), output}
   end
@@ -477,7 +481,8 @@ defmodule VennacorMetrics.TestingInSuiteTest do
   end
 
   test "a killed test leaves nothing behind" do
-    assert {%{total: 1, failures: 1}, _} = run([Killed])
+    assert {%{total: 1, failures: 1}, output} = run([Killed])
+    assert output =~ ~r/\(EXIT from #PID<[\d.]+>\) killed/
     assert :ets.tab2list(Fake) == []
     assert {%{total: 1, failures: 0}, _} = run([AfterKilled])
   end

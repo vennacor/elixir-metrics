@@ -21,6 +21,7 @@ defmodule VennacorMetrics.Testing do
 
   @doc """
   Keeps what the test and the processes it started record, until the test ends.
+  Call it in `setup` or in the test itself, not in `setup_all`, which runs in another process.
   With `global: true` it catches every process, for tests that do not run at the same time.
   While it is active every mistake raises, or fails the test at its end where it cannot raise.
   """

@@ -136,7 +136,8 @@ With `vm_metrics`, a registry that already has the Erlang VM metrics keeps its o
 ## Testing
 
 `VennacorMetrics.Testing.fake/0` keeps what a test records until that test ends. The library must be
-running, as it is when your app starts for its tests.
+running, as it is when your app starts for its tests. Call `fake` in `setup` or in the test itself,
+not in `setup_all`, which runs in another process.
 
 ```elixir
 defmodule Mailer.JobTest do

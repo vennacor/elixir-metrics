@@ -9,6 +9,7 @@ defmodule VennacorMetrics.LocalTest do
   import ExUnit.CaptureLog
   import VennacorMetrics.Definition
 
+  alias VennacorMetrics.Instance
   alias VennacorMetrics.Instances
   alias VennacorMetrics.LocalTest.Raising
   alias VennacorMetrics.Report
@@ -530,6 +531,15 @@ defmodule VennacorMetrics.LocalTest do
       assert Process.whereis(VennacorMetrics) == restarted
       assert lines() == ["open 0"]
       VennacorMetrics.inc(:open)
+      assert lines() == ["open 1"]
+    end
+
+    test "is not undone when a process that is not the owner terminates" do
+      start(metrics: [gauge(:open, "")])
+      VennacorMetrics.inc(:open)
+
+      Instance.terminate(:shutdown, VennacorMetrics)
+
       assert lines() == ["open 1"]
     end
 
