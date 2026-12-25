@@ -17,6 +17,7 @@ defmodule VennacorMetrics.Metric do
         }
 
   @largest 1.0e290
+  @largest_shared 1.7976931348623157e308
 
   @doc "Checks one recording and returns its label values in the metric's order, default ones last."
   @spec check(t(), atom(), term(), term()) :: {:ok, [String.t()]} | {:error, String.t()}
@@ -44,16 +45,23 @@ defmodule VennacorMetrics.Metric do
     {:error, "metric [#{metric.name}] is a #{metric.kind}, and #{operation} needs a #{needed}"}
   end
 
-  defp check_value(%{kind: :counter, name: name}, value)
-       when is_number(value) and value < 0 and value >= -@largest,
-       do: {:error, "counter [#{name}] cannot go down"}
+  defp check_value(%{shared: shared} = metric, value) do
+    {largest, needed} =
+      if shared,
+        do: {@largest_shared, "finite numbers"},
+        else: {@largest, "numbers between -1e290 and 1e290"}
 
-  defp check_value(_metric, value)
-       when is_number(value) and value >= -@largest and value <= @largest,
-       do: :ok
+    cond do
+      not is_number(value) or value < -largest or value > largest ->
+        {:error, "metric [#{metric.name}] only takes #{needed}"}
 
-  defp check_value(metric, _value),
-    do: {:error, "metric [#{metric.name}] only takes numbers between -1e290 and 1e290"}
+      metric.kind == :counter and value < 0 ->
+        {:error, "counter [#{metric.name}] cannot go down"}
+
+      true ->
+        :ok
+    end
+  end
 
   defp given(metric, labels) when is_map(labels),
     do: given(metric, Map.to_list(labels), true, %{})

@@ -8,4 +8,5 @@
 - Mistakes raise under Mix in `dev` and `test`, and are reported through `Logger` otherwise.
 - Erlang VM metrics.
 - Use of an existing `prometheus` registry.
+- Shared counters and histograms, which are added up in Redis from the background, and `flush/0`.
 - `VennacorMetrics.Testing` with a fake and assertions for tests.

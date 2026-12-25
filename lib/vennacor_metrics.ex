@@ -31,6 +31,9 @@ defmodule VennacorMetrics do
       `dev` and `test` environments, and are reported to `Logger` everywhere else.
     * `:vm_metrics` - `true` adds metrics of the Erlang VM.
     * `:registry` - the name of an existing `prometheus` registry to use.
+    * `:shared` - the settings of shared metrics, which several apps add up in Redis:
+      `:url`, `:namespace`, `:prefix`, `:default_labels`, `:max_series`, `:max_series_for` and
+      `:send`. The README explains them.
   """
 
   alias VennacorMetrics.Fake
@@ -39,6 +42,8 @@ defmodule VennacorMetrics do
   alias VennacorMetrics.Metric
   alias VennacorMetrics.Report
   alias VennacorMetrics.Settings
+  alias VennacorMetrics.Shared.Buffer
+  alias VennacorMetrics.Shared.Sender
   alias VennacorMetrics.Text
 
   @type name :: atom() | String.t()
@@ -70,7 +75,10 @@ defmodule VennacorMetrics do
         max_seconds: 1
       ]
 
-      case Supervisor.start_link([{Instance, fn -> config end}], supervisor) do
+      sending = if config.shared && config.shared.send, do: [Buffer, Sender], else: []
+      children = for child <- [Instance | sending], do: {child, fn -> config end}
+
+      case Supervisor.start_link(children, supervisor) do
         {:error, {:shutdown, {:failed_to_start_child, Instance, message}}} -> {:error, message}
         started -> started
       end
@@ -131,6 +139,17 @@ defmodule VennacorMetrics do
         result
     end
   end
+
+  @doc """
+  Sends the shared metrics that wait in memory. Returns when that is done, or after one second.
+  Without it, and at a normal stop, they are sent by themselves.
+  """
+  @spec flush() :: :ok
+  def flush, do: flush(__MODULE__)
+
+  @doc false
+  @spec flush(atom()) :: :ok
+  def flush(instance), do: Sender.flush(instance)
 
   @doc "Returns the metrics in the Prometheus text format, or an empty string when not running."
   @spec render() :: String.t()
@@ -197,11 +216,16 @@ defmodule VennacorMetrics do
 
   defp keep(config, metric, operation, value, label_values) do
     case Fake.find(config.instance) do
-      nil when metric.shared -> :ok
+      nil when metric.shared -> share(config, metric, value, label_values)
       nil -> Local.record(config.registry, metric, operation, value, label_values)
       fake -> Fake.record(fake, operation, metric, value, label_values)
     end
   end
+
+  defp share(%{shared: %{send: false}}, _metric, _value, _label_values), do: :ok
+
+  defp share(config, metric, value, label_values),
+    do: Buffer.add(config.instance, metric, value, label_values)
 
   defp find(config, name) when is_atom(name) or is_binary(name) do
     name = to_string(name)

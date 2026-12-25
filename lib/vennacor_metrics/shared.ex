@@ -7,7 +7,16 @@ defmodule VennacorMetrics.Shared do
   alias VennacorMetrics.Settings
   alias VennacorMetrics.Text
 
-  @settings [:url, :prefix, :namespace, :default_labels, :max_series, :max_series_for, :send]
+  @settings [
+    :url,
+    :prefix,
+    :namespace,
+    :default_labels,
+    :max_series,
+    :max_series_for,
+    :send,
+    :now
+  ]
   @count "must be a whole number, where 0 means no limit"
   @no_namespace "shared needs its own namespace, which may be empty"
 
@@ -20,7 +29,8 @@ defmodule VennacorMetrics.Shared do
     :max_series,
     :max_series_for,
     :send,
-    :name
+    :name,
+    :now
   ]
 
   @type t :: %__MODULE__{}
@@ -56,7 +66,8 @@ defmodule VennacorMetrics.Shared do
         ),
       max_series: max_series,
       max_series_for: limits(Keyword.get(options, :max_series_for, [])),
-      send: send
+      send: send,
+      now: Keyword.get(options, :now, fn -> System.os_time(:second) end)
     }
 
     address = address(options[:url])

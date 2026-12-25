@@ -3,6 +3,10 @@ defmodule VennacorMetrics.ConnectionLogTest do
 
   import ExUnit.CaptureLog
 
+  alias VennacorMetrics.Instance
+  alias VennacorMetrics.Shared.Buffer
+  alias VennacorMetrics.Shared.Sender
+
   # Crash reports of processes that fail while starting are only logged with this setting.
   setup_all do
     restart_logger(handle_sasl_reports: true, level: :warning)
@@ -106,6 +110,46 @@ defmodule VennacorMetrics.ConnectionLogTest do
     assert Stub.commands(stub) == ["AUTH SCRIPT EVALSHA", "AUTH SCRIPT EVALSHA"]
   end
 
+  test "no crash report of any process contains the address or the login" do
+    stub = Stub.start(&accept/3)
+    options = [shared: [url: stub.url, namespace: "", send: true], metrics: [jobs()]]
+    instance = :"metrics_#{System.unique_integer([:positive])}"
+
+    crash = fn process ->
+      catch_exit(GenServer.call(process, :unknown))
+    end
+
+    kill = fn process ->
+      monitor = Process.monitor(process)
+      Process.exit(process, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+    end
+
+    processes = [
+      fn -> Process.whereis(Module.concat(instance, Redis)) end,
+      fn -> Process.whereis(Sender.name(instance)) end,
+      fn -> Process.whereis(Buffer.name(instance)) end,
+      fn -> (Instance.config(instance) || %{owner: nil}).owner end
+    ]
+
+    for {find, index} <- Enum.with_index(processes), stop <- [kill, crash] do
+      log =
+        capture_log(fn ->
+          assert {:ok, supervisor} = VennacorMetrics.start_link(options, instance)
+          VennacorMetrics.record(instance, :inc, :jobs_total, 1, [])
+          assert GenServer.call(Sender.name(instance), :flush) == :ok
+          VennacorMetrics.record(instance, :inc, :jobs_total, 1, [])
+          process = find.()
+          stop.(process)
+          if index > 0, do: await(fn -> find.() not in [nil, process] end)
+          kill.(supervisor)
+        end)
+
+      if index > 0, do: assert(log =~ "Supervisor")
+      for part <- ["user", "secret", stub.address], do: refute(log =~ part)
+    end
+  end
+
   @tag :redis
   test "stores after the server forgot its scripts" do
     redis = TestRedis.start()
@@ -116,6 +160,15 @@ defmodule VennacorMetrics.ConnectionLogTest do
     assert {connection, [:stored]} = write(connection, settings, [counted(jobs, 1.0)])
     Connection.close(connection)
     assert TestRedis.dump(redis)[hd(jobs.keys)] == %{"__meta" => jobs.meta, "[]" => "2"}
+  end
+
+  defp jobs, do: counter(:jobs_total, "", shared: true)
+
+  defp await(check) do
+    unless check.() do
+      Process.sleep(5)
+      await(check)
+    end
   end
 
   defp restart_logger(settings) do

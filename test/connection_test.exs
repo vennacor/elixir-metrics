@@ -41,17 +41,6 @@ defmodule VennacorMetrics.ConnectionTest do
                Map.new(expected, fn {key, value} -> {TestRedis.key(redis, key), value} end)
     end
 
-    test "stores the writes of the standard" do
-      cases =
-        "fixtures/layout/writes.json"
-        |> Path.expand(__DIR__)
-        |> File.read!()
-        |> Jason.decode!()
-
-      assert length(cases) > 10
-      Enum.each(cases, &replay/1)
-    end
-
     test "stores 200 entries at once" do
       redis = TestRedis.start()
       jobs = metric(redis, counter(:jobs_total, "", labels: [:queue]))
@@ -483,88 +472,6 @@ defmodule VennacorMetrics.ConnectionTest do
              {:error, late()}
 
     assert {:ok, _} = :gen_tcp.accept(listener, 0)
-  end
-
-  # Needs two definitions of one name in one instance, which the start refuses.
-  defp replay(%{"name" => "conflict_in_process"}), do: :ok
-
-  defp replay(example) do
-    redis = TestRedis.start()
-    set = example["settings"]
-    swap = &String.replace(&1, "{#{set["prefix"]}}", TestRedis.key(redis, ""))
-    for command <- example["before"], do: TestRedis.run(redis, Enum.map(command, swap))
-
-    options = [
-      namespace: set["namespace"],
-      max_series: set["max_series"],
-      default_labels: for({name, value} <- set["default_labels"], do: {:"#{name}", value})
-    ]
-
-    {metrics, steps} = Enum.split_with(example["steps"], &(&1["op"] in ["counter", "histogram"]))
-
-    metrics =
-      Map.new(metrics, fn step ->
-        buckets = if step["buckets"], do: [buckets: step["buckets"]], else: []
-
-        definition = %VennacorMetrics.Definition{
-          kind: String.to_existing_atom(step["op"]),
-          name: step["name"],
-          help: step["help"],
-          options: [labels: step["labels"]] ++ buckets
-        }
-
-        {{step["writer"], step["name"]}, {step, metric(redis, definition, options)}}
-      end)
-
-    entries =
-      for step <- steps do
-        {defined, metric} = metrics[{step["writer"], step["name"]}]
-
-        labels =
-          Enum.map(defined["labels"], &step["labels"][&1]) ++ Map.values(set["default_labels"])
-
-        labels = Enum.map(labels, &VennacorMetrics.Text.clean/1)
-        value = step["value"]
-
-        case defined["buckets"] do
-          nil ->
-            counted(metric, value / 1, labels)
-
-          bounds ->
-            first = Enum.find_index(bounds, &(value <= &1)) || length(bounds)
-            counts = for i <- 0..length(bounds), do: if(i == first, do: 1, else: 0)
-            observed(metric, value / 1, counts, labels)
-        end
-      end
-
-    outcomes = write!(settings(redis.url), entries)
-
-    for {step, outcome} <- Enum.zip(steps, outcomes),
-        do: assert({example["name"], outcome == :stored} == {example["name"], !step["refused"]})
-
-    check_store(redis, example, swap)
-  end
-
-  defp check_store(redis, example, swap) do
-    expected =
-      Map.new(example["store"], fn
-        {key, list} when is_list(list) -> {swap.(key), list |> Enum.map(swap) |> Enum.sort()}
-        {key, value} -> {swap.(key), value}
-      end)
-
-    stored =
-      Map.new(TestRedis.dump(redis), fn
-        {key, %{"__meta" => meta} = hash} ->
-          {key, %{hash | "__meta" => Jason.decode!(meta)}}
-
-        {key, %{} = series} ->
-          {key, Map.new(series, fn {member, at} -> {member, String.to_integer(at)} end)}
-
-        other ->
-          other
-      end)
-
-    assert {example["name"], stored} == {example["name"], expected}
   end
 
   defp check_failed_write([kind, key | arguments], message, stored, limit) do

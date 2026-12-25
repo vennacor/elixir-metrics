@@ -41,6 +41,9 @@ defmodule VennacorMetrics.Shared.Connection do
     end
   end
 
+  @spec late() :: String.t()
+  def late, do: @late
+
   @spec close(pid() | nil) :: :ok
   def close(nil), do: :ok
 

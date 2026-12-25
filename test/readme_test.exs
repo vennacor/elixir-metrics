@@ -7,6 +7,11 @@ defmodule VennacorMetrics.ReadmeTest do
     for [_, code] <- Regex.scan(~r/^```elixir\n(.*?)^```$/ms, text), do: code
   end
 
+  defp section(name) do
+    [_, section] = String.split(@readme, "\n## #{name}\n")
+    section |> String.split("\n## ") |> hd()
+  end
+
   defp samples do
     VennacorMetrics.render()
     |> String.split("\n", trim: true)
@@ -15,8 +20,7 @@ defmodule VennacorMetrics.ReadmeTest do
   end
 
   test "the first example gives the text it promises" do
-    [_, section] = String.split(@readme, "\n## Local metrics\n")
-    [section | _] = String.split(section, "\n## ")
+    section = section("Local metrics")
     [metrics, children, recording | _] = blocks(section)
 
     Code.eval_string(metrics)
@@ -38,6 +42,14 @@ defmodule VennacorMetrics.ReadmeTest do
              ~s(mailer_send_seconds_count{provider="ses",environment="production"} 1),
              ~s(mailer_send_seconds_sum{provider="ses",environment="production"} 0.2)
            ]
+  end
+
+  test "the shared example starts, and its metrics are not served" do
+    [library, recording] = blocks(section("Shared metrics"))
+    {library, _} = Code.eval_string("import VennacorMetrics.Definition\n" <> library)
+    start_supervised!(library)
+    assert {:ok, _} = Code.eval_string(recording)
+    assert samples() == []
   end
 
   test "the Erlang VM metric it names exists" do
