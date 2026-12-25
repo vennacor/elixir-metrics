@@ -21,8 +21,16 @@ jobs:
             otp: '29'
             newest: true
     name: Elixir ${{ matrix.elixir }}, OTP ${{ matrix.otp }}
+    services:
+      postgres:
+        image: postgres:17-alpine
+        ports: ['5432:5432']
+        env:
+          POSTGRES_PASSWORD: postgres
+        options: --health-cmd "pg_isready -h 127.0.0.1" --health-interval 2s --health-retries 30
     env:
       MIX_ENV: test
+      DATABASE_URL: postgres://postgres:postgres@127.0.0.1:5432/postgres
     steps:
       - uses: actions/checkout@v7
       - uses: erlef/setup-beam@v1

@@ -14,6 +14,8 @@ defmodule VennacorMetrics.SettingsTest do
 
   test "refuses settings that cannot work" do
     ascending = "buckets must be finite and ascending, and at least one"
+    queue_sizes = "queue_sizes must be [queues: [queue], oban: name] or a list of such lists"
+    queues = "queue_sizes: queues must be a list of queue names, and at least one"
 
     cases = [
       {:nope, "the settings must be a keyword list"},
@@ -24,6 +26,35 @@ defmodule VennacorMetrics.SettingsTest do
       {[namespace: nil], "invalid namespace [nil]"},
       {[mistakes: :ignore], "mistakes must be :raise or :report"},
       {[vm_metrics: 1], "vm_metrics must be true or false"},
+      {[http_requests: nil], "http_requests must be true, false or [except: [path]]"},
+      {[http_requests: [only: ["/"]]], "http_requests must be true, false or [except: [path]]"},
+      {[http_requests: [except: "/health"]],
+       "http_requests: except must be a list of paths that start with a slash"},
+      {[http_requests: [except: ["health"]]],
+       "http_requests: except must be a list of paths that start with a slash"},
+      {[http_requests: [except: ["/health" | "/up"]]],
+       "http_requests: except must be a list of paths that start with a slash"},
+      {[http_requests: true, metrics: [counter(:http_request_duration_seconds, "")]],
+       "metric [http_request_duration_seconds] is already defined differently"},
+      {[jobs: nil], "jobs must be true or false"},
+      {[jobs: true, metrics: [counter(:queue_job_wait_seconds, "")]],
+       "metric [queue_job_wait_seconds] is already defined differently"},
+      {[queue_sizes: true], queue_sizes},
+      {[queue_sizes: []], queue_sizes},
+      {[queue_sizes: [:mail]], queue_sizes},
+      {[queue_sizes: [[queues: [:mail]], :mail]], queue_sizes},
+      {[queue_sizes: [[queues: [:mail]] | :mail]], queue_sizes},
+      {[queue_sizes: [queue: :mail]], "queue_sizes: unknown option [queue]"},
+      {[queue_sizes: [oban: MyOban]], queues},
+      {[queue_sizes: [queues: []]], queues},
+      {[queue_sizes: [queues: :mail]], queues},
+      {[queue_sizes: [queues: [:mail | :sms]]], queues},
+      {[queue_sizes: [queues: [nil]]], queues},
+      {[queue_sizes: [queues: [mail: 10]]], queues},
+      {[queue_sizes: [queues: ["\xFF"]]], queues},
+      {[queue_sizes: [[queues: [:mail]], [queues: [1]]]], queues},
+      {[queue_sizes: [queues: [:mail]], metrics: [counter(:queue_size, "")]],
+       "metric [queue_size] is already defined differently"},
       {[registry: "default"], "registry must be the name of a registry"},
       {[registry: nil], "registry must be the name of a registry"},
       {[default_labels: %{app: "a"}], "default labels must be a keyword list"},

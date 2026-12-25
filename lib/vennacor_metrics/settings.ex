@@ -2,8 +2,12 @@ defmodule VennacorMetrics.Settings do
   @moduledoc false
 
   alias VennacorMetrics.Definition
+  alias VennacorMetrics.Http
+  alias VennacorMetrics.Jobs
   alias VennacorMetrics.Metric
+  alias VennacorMetrics.QueueSizes
   alias VennacorMetrics.Shared
+  alias VennacorMetrics.Telemetry.Definitions
   alias VennacorMetrics.Text
 
   @settings [
@@ -14,7 +18,11 @@ defmodule VennacorMetrics.Settings do
     :mistakes,
     :vm_metrics,
     :registry,
-    :shared
+    :shared,
+    :telemetry,
+    :http_requests,
+    :jobs,
+    :queue_sizes
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
   @largest 1.7976931348623157e308
@@ -42,15 +50,81 @@ defmodule VennacorMetrics.Settings do
 
     shared = shared(Keyword.get(options, :shared), instance)
 
+    telemetry = Keyword.get(options, :telemetry, [])
+    ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
+
+    http_requests = http_requests(Keyword.get(options, :http_requests, false))
+
+    jobs = Keyword.get(options, :jobs, false)
+    ensure(is_boolean(jobs), "jobs must be true or false")
+
+    queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
+
+    built_in =
+      if(http_requests, do: [Http.definition()], else: []) ++
+        if(jobs, do: Jobs.definitions(), else: []) ++
+        if(queue_sizes, do: QueueSizes.definitions(), else: [])
+
     %{
       instance: instance,
       registry: registry,
       mistakes: mistakes,
       vm_metrics: vm_metrics,
       shared: shared,
-      metrics: metrics(options, shared)
+      telemetry: telemetry,
+      http_requests: http_requests,
+      jobs: jobs,
+      queue_sizes: queue_sizes,
+      metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))
     }
   end
+
+  defp http_requests(false), do: nil
+  defp http_requests(true), do: []
+
+  defp http_requests(except: paths) do
+    ensure(
+      proper_list?(paths) and Enum.all?(paths, &match?("/" <> _, &1)),
+      "http_requests: except must be a list of paths that start with a slash"
+    )
+
+    paths
+  end
+
+  defp http_requests(_other),
+    do: invalid("http_requests must be true, false or [except: [path]]")
+
+  defp queue_sizes(nil), do: nil
+
+  defp queue_sizes(settings) do
+    settings = if Keyword.keyword?(settings) and settings != [], do: [settings], else: settings
+
+    ensure(
+      proper_list?(settings) and settings != [] and Enum.all?(settings, &Keyword.keyword?/1),
+      "queue_sizes must be [queues: [queue], oban: name] or a list of such lists"
+    )
+
+    Enum.map(settings, &queue_size/1)
+  end
+
+  defp queue_size(options) do
+    check_known(options, [:queues, :oban, :run], "queue_sizes: unknown option")
+    queues = Keyword.get(options, :queues)
+
+    ensure(
+      proper_list?(queues) and queues != [] and Enum.all?(queues, &queue?/1),
+      "queue_sizes: queues must be a list of queue names, and at least one"
+    )
+
+    %{
+      oban: Keyword.get(options, :oban, Oban),
+      queues: queues |> Enum.map(&to_string/1) |> Enum.uniq(),
+      run: Keyword.get_lazy(options, :run, fn -> mix_env() != :test end)
+    }
+  end
+
+  defp queue?(queue) when is_binary(queue), do: String.valid?(queue)
+  defp queue?(queue), do: is_atom(queue) and queue != nil
 
   defp shared(nil, _instance), do: nil
 
@@ -61,7 +135,7 @@ defmodule VennacorMetrics.Settings do
     end
   end
 
-  defp metrics(options, shared) do
+  defp metrics(options, built_in, shared, telemetry) do
     defaults = %{
       namespace: namespace(Keyword.get(options, :namespace, ""), "namespace"),
       labels: default_labels(Keyword.get(options, :default_labels, []), "default label"),
@@ -71,26 +145,35 @@ defmodule VennacorMetrics.Settings do
     definitions = Keyword.get(options, :metrics, [])
     ensure(proper_list?(definitions), "metrics must be a list of definitions")
 
-    Enum.reduce(definitions, %{}, fn definition, metrics ->
-      metric = metric(definition, defaults, shared)
-      first = Map.get(metrics, metric.name, metric)
-
-      ensure(
-        %{first | help: metric.help} == metric,
-        "metric [#{metric.name}] is already defined differently"
-      )
-
-      Map.put(metrics, metric.name, first)
-    end)
+    (Enum.map(built_in ++ definitions, &metric(&1, defaults, shared)) ++
+       Enum.map(telemetry, &metric(&1, %{defaults | namespace: ""}, shared)))
+    |> Enum.reduce(%{}, &add/2)
     |> check_series()
     |> check_shared(shared)
   end
 
+  defp add(metric, metrics) do
+    first =
+      metrics[metric.name] || Enum.find(Map.values(metrics), metric, &same_name?(&1, metric))
+
+    ensure(
+      %{first | name: metric.name, help: metric.help} == metric,
+      "metric [#{metric.name}] is already defined differently"
+    )
+
+    Map.put(metrics, metric.name, first)
+  end
+
+  defp same_name?(one, other),
+    do: {one.shared, one.full_name} == {other.shared, other.full_name}
+
   defp check_series(metrics) do
-    for {name, %{kind: :histogram, shared: shared}} <- metrics,
-        series <- ["#{name}_bucket", "#{name}_count", "#{name}_sum"],
-        match?(%{^series => %{shared: ^shared}}, metrics),
-        do: invalid("metric [#{series}] has the name of a series of histogram [#{name}]")
+    for {_, %{kind: :histogram} = histogram} <- metrics,
+        suffix <- ["_bucket", "_count", "_sum"],
+        series = %{histogram | full_name: histogram.full_name <> suffix},
+        {name, metric} <- metrics,
+        same_name?(series, metric),
+        do: invalid("metric [#{name}] has the name of a series of histogram [#{histogram.name}]")
 
     metrics
   end
@@ -149,14 +232,17 @@ defmodule VennacorMetrics.Settings do
   defp help(help, name, _full_name, shared) do
     ensure(is_binary(help) and String.valid?(help), "metric [#{name}]: help must be text")
 
-    # `prometheus` checks the bytes of a help text as if each were a character.
     ensure(
-      shared or help |> :binary.bin_to_list() |> :io_lib.printable_unicode_list(),
+      shared or exportable?(help),
       "metric [#{name}]: help has a character that prometheus cannot export"
     )
 
     help
   end
+
+  # `prometheus` checks the bytes of a help text as if each were a character.
+  @spec exportable?(String.t()) :: boolean()
+  def exportable?(help), do: help |> :binary.bin_to_list() |> :io_lib.printable_unicode_list()
 
   defp labels(labels, kind, name, default_labels) do
     ensure(proper_list?(labels), "metric [#{name}]: labels must be a list")

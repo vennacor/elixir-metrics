@@ -162,6 +162,9 @@ an hour. They never contain the address, user name or password. The one exceptio
 comes from Redix, the Redis client: if a server sends a corrupt reply, Redix may log its host and
 port, but never the password.
 
+Redix also emits telemetry events of its own. They contain the commands, label values included, for any
+handler that your app attaches to them.
+
 ### Redis permissions
 
 A Redis user with restricted commands needs these, on keys that start with the prefix in braces,
@@ -200,6 +203,168 @@ tests too, and `send: false` turns sending off anywhere.
 - encrypted connections (`rediss://`), which stop the start
 - a host name that has only an IPv6 address; an IPv6 address itself, as in `redis://[::1]`, works
 - reading, serving, pruning or wiping the shared totals
+
+## HTTP requests
+
+`http_requests: true` measures the requests of a Phoenix app:
+
+```elixir
+{VennacorMetrics, namespace: "mailer", http_requests: true}
+```
+
+This exports the histogram `mailer_http_request_duration_seconds` with these labels:
+
+| Label | Value |
+| --- | --- |
+| `method` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS`, and `OTHER` for any other |
+| `route` | The route as in the router, such as `/users/:id`, or `unmatched` when there is none, or when a pipeline refuses the request before a forwarded router |
+| `status` | The status of the answer |
+
+It needs the line that Phoenix generates in the endpoint. Requests that a plug above it answers are
+not measured:
+
+```elixir
+plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
+```
+
+Each answered request that reaches this line is recorded once, also when the app raises, throws or
+exits. The time runs from this line until the answer starts, so a long download counts only until its
+first byte. If your error page itself fails, `status` is the one that the page was for.
+
+With `debug_errors: true`, which Phoenix sets in `dev`, missing pages, throws, exits and
+unreadable bodies are not recorded, because Phoenix then sends no event for them.
+
+Requests that [`VennacorMetrics.Plug`](#serving-the-metrics) answers are not recorded. To leave out
+other paths, give them in full:
+
+```elixir
+{VennacorMetrics, namespace: "mailer", http_requests: [except: ["/health"]]}
+```
+
+The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
+websocket is not, and neither are channels.
+
+## Oban jobs
+
+`jobs: true` measures the jobs of [Oban](https://github.com/oban-bg/oban):
+
+```elixir
+{VennacorMetrics, namespace: "mailer", jobs: true}
+```
+
+This exports two histograms:
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `mailer_queue_job_duration_seconds` | `connection`, `queue`, `job_class`, `status` | How long each attempt took |
+| `mailer_queue_job_wait_seconds` | `connection`, `queue`, `job_class` | How long the job was due before its first attempt |
+
+`connection` is `oban`, or the name of the instance if you gave it another one, such as `MyApp.Oban`.
+`job_class` is the worker. `status` is one of these:
+
+| Status | The attempt |
+| --- | --- |
+| `processed` | succeeded |
+| `released` | failed and will be tried again, or was snoozed |
+| `failed` | failed for the last time, or the job was discarded or cancelled |
+
+The wait of a delayed job starts when its delay ends. Later attempts, also those after a snooze, have
+no wait.
+
+Oban sends no event for a job whose node crashed or was stopped before the job ended. That attempt is
+not recorded. If Oban runs the job again, the new attempt is.
+
+### Queue sizes
+
+`queue_sizes` measures how many jobs are in the queues that you name. It works with and without `jobs`,
+and needs PostgreSQL:
+
+```elixir
+{VennacorMetrics, namespace: "mailer", queue_sizes: [queues: [:mail, :reports]]}
+```
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `mailer_queue_size` | `connection`, `queue`, `state` | The number of jobs |
+| `mailer_queue_oldest_pending_job_age_seconds` | `connection`, `queue` | How long the oldest pending job has been due, or 0 without one |
+
+| State | Oban's states |
+| --- | --- |
+| `pending` | `available` |
+| `delayed` | `scheduled`, `retryable` and `suspended` |
+| `reserved` | `executing` |
+
+One query through Oban's own repo measures them, first after one second and then every 15 seconds. While
+Oban does not run, there is no query. If a query fails, that is reported. In both cases the last values
+stay. A misspelled `oban` name, or an app without Oban, looks the same as an Oban that does not run: no
+gauges and no message, so check the name if the gauges are missing.
+
+Every node with this setting measures the same queues, so a dashboard must take the maximum over the
+nodes, not the sum:
+
+```promql
+max by (connection, queue, state) (mailer_queue_size)
+```
+
+`oban` names another instance of Oban, and a list measures several:
+
+```elixir
+{VennacorMetrics,
+ namespace: "mailer",
+ queue_sizes: [
+   [queues: [:mail]],
+   [oban: MyApp.Oban, queues: [:reports]]
+ ]}
+```
+
+Under Mix in the `test` environment the sizes are not measured, because the query would fail in Ecto's
+sandbox.
+
+## Telemetry definitions
+
+If your app has `Telemetry.Metrics` definitions, for example from `MyAppWeb.Telemetry` in Phoenix, give
+them as `telemetry`. The library then records their events itself, and you need no other reporter:
+
+```elixir
+import Telemetry.Metrics
+
+{VennacorMetrics,
+ namespace: "mailer",
+ telemetry: [
+   counter("phoenix.endpoint.stop.duration", tags: [:method], tag_values: &%{method: &1.conn.method}),
+   distribution("mailer.repo.query.queue_time",
+     unit: {:native, :second},
+     reporter_options: [buckets: [0.01, 0.1, 1]]
+   )
+ ]}
+```
+
+| Definition | Metric |
+| --- | --- |
+| `counter` | A counter that adds 1 for each event, whatever the event measures |
+| `sum` | A counter, which refuses negative values. With `reporter_options: [prometheus_type: :gauge]`, a gauge that can go down |
+| `last_value` | A gauge |
+| `distribution` | A histogram with `reporter_options: [buckets: [...]]`, or the default buckets |
+| `summary` | None. Summaries are skipped, and one report at the start names them |
+
+The name is that of the definition with `_` between the parts, such as
+`mailer_repo_query_queue_time`. It does not get your namespace. The tags become the labels, and the
+default labels are added after them.
+`keep`, `drop`, `tag_values` and `unit` work as in `Telemetry.Metrics`. The rules for names and labels
+above also hold here. In a description, `?` replaces each character that `prometheus` does not
+accept. `tags` must be a list: a function there stops the start.
+
+Definitions with the same name share one metric if their type, labels and buckets agree, also with one
+in `metrics`. Otherwise the start fails. Each definition records by itself, so the same `counter` twice
+counts every event twice.
+
+An event without the measurement is skipped without a report, because Ecto, for example, leaves out
+`idle_time` when there is none. The same goes for a measurement function that returns `nil`. So a
+misspelled measurement shows only as a metric without values. A `counter` counts such events too.
+
+If one of the functions fails, a tag is missing or a value is not a number, only that value is lost.
+This is reported and never raises, whatever `mistakes` is, and later events are still recorded. A
+[fake](#testing) catches events too, and then such a mistake fails the test at its end.
 
 ## Serving the metrics
 
@@ -284,9 +449,9 @@ end
 | `assert_observed(name, times: count)` | It observed exactly `count` values |
 | `assert_nothing_recorded()` | Nothing was recorded |
 
-Give names without the namespace. All but the last also take `labels`, with any of the metric's own
-labels. Without them, every series counts. An assertion about a metric or label that does not exist
-fails.
+Give names without the namespace. The names of telemetry definitions have none. All but the last also
+take `labels`, with any of the metric's own labels. Without them, every series counts. An assertion
+about a metric or label that does not exist fails.
 
 The fake catches the test process, its tasks, and processes such as a `GenServer` that it starts, also
 with `start_supervised`. So tests with a fake can run at the same time. It does not catch a process

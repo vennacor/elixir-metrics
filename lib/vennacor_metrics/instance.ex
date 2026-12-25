@@ -2,9 +2,12 @@ defmodule VennacorMetrics.Instance do
   @moduledoc false
   use GenServer
 
+  alias VennacorMetrics.Http
+  alias VennacorMetrics.Jobs
   alias VennacorMetrics.Local
   alias VennacorMetrics.Shared.Buffer
   alias VennacorMetrics.Shared.Sender
+  alias VennacorMetrics.Telemetry
 
   @spec config(atom()) :: map() | nil
   def config(instance), do: :persistent_term.get({__MODULE__, instance}, nil)
@@ -32,6 +35,9 @@ defmodule VennacorMetrics.Instance do
         config = Map.merge(config, %{collectors: collectors, owner: self()})
         :persistent_term.put({__MODULE__, instance}, config)
         Local.register(registry, metrics, collectors)
+        Telemetry.Definitions.attach(instance, config.telemetry)
+        if config.http_requests, do: Http.attach(instance, config.http_requests)
+        if config.jobs, do: Jobs.attach(instance)
         {:ok, instance}
 
       name ->
@@ -56,6 +62,8 @@ defmodule VennacorMetrics.Instance do
   end
 
   defp cleanup(instance) do
+    Telemetry.detach(instance)
+
     if config = config(instance) do
       Local.deregister(config.registry, local_metrics(config), config.collectors)
       :persistent_term.erase({__MODULE__, instance})
