@@ -133,6 +133,18 @@ defmodule VennacorMetrics.TelemetryTest do
     end
   end
 
+  test "characters of a description that prometheus refuses become question marks" do
+    for {description, help} <- [
+          {"Déjà vu, 5 µs", "Déjà vu, 5 µs"},
+          {"Price in € — all 日本", "Price in ? ? all ??"},
+          {"a\0b\u0085", "a?b?"}
+        ] do
+      instance = start([counter("shop.order.count", description: description)])
+      assert VennacorMetrics.render(instance) =~ "# HELP shop_order_count #{help}\n"
+      stop_supervised!(instance)
+    end
+  end
+
   describe "names and labels" do
     test "keep the name, and put default labels after the tags in their order" do
       instance =

@@ -1,7 +1,7 @@
 defmodule VennacorMetrics.Telemetry.Definitions do
   @moduledoc false
 
-  import VennacorMetrics.Settings, only: [ensure: 2, invalid: 1]
+  import VennacorMetrics.Settings, only: [ensure: 2, exportable?: 1, invalid: 1]
 
   alias Telemetry.Metrics
   alias VennacorMetrics.Definition
@@ -30,12 +30,12 @@ defmodule VennacorMetrics.Telemetry.Definitions do
       name = name(definition)
       failure = "telemetry metric [#{name}] lost a value: one of its functions failed"
 
-      Telemetry.attach(instance, index, [definition.event_name], failure, fn _,
-                                                                             values,
-                                                                             metadata ->
-        if keep?(definition.keep, metadata, values),
-          do: record(instance, name, definition, values, metadata)
-      end)
+      record = fn _event, measurements, metadata ->
+        if keep?(definition.keep, metadata, measurements),
+          do: record(instance, name, definition, measurements, metadata)
+      end
+
+      Telemetry.attach(instance, index, [definition.event_name], failure, record)
     end
 
     :ok
@@ -55,7 +55,7 @@ defmodule VennacorMetrics.Telemetry.Definitions do
     %Definition{
       kind: kind,
       name: name,
-      help: definition.description || "",
+      help: help(definition.description),
       options:
         [labels: definition.tags] ++
           if(kind == :histogram and buckets != nil, do: [buckets: buckets], else: [])
@@ -63,6 +63,14 @@ defmodule VennacorMetrics.Telemetry.Definitions do
   end
 
   defp convert_one(_other), do: invalid("telemetry can only hold Telemetry.Metrics definitions")
+
+  defp help(nil), do: ""
+
+  defp help(description) do
+    for character <- String.codepoints(description),
+        into: "",
+        do: if(exportable?(character), do: character, else: "?")
+  end
 
   defp kind(%Metrics.Counter{}, _name), do: :counter
   defp kind(%Metrics.LastValue{}, _name), do: :gauge

@@ -164,14 +164,17 @@ defmodule VennacorMetrics.Settings do
   defp help(help, name, _full_name, shared) do
     ensure(is_binary(help) and String.valid?(help), "metric [#{name}]: help must be text")
 
-    # `prometheus` checks the bytes of a help text as if each were a character.
     ensure(
-      shared or help |> :binary.bin_to_list() |> :io_lib.printable_unicode_list(),
+      shared or exportable?(help),
       "metric [#{name}]: help has a character that prometheus cannot export"
     )
 
     help
   end
+
+  # `prometheus` checks the bytes of a help text as if each were a character.
+  @spec exportable?(String.t()) :: boolean()
+  def exportable?(help), do: help |> :binary.bin_to_list() |> :io_lib.printable_unicode_list()
 
   defp labels(labels, kind, name, default_labels) do
     ensure(proper_list?(labels), "metric [#{name}]: labels must be a list")

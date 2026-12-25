@@ -234,8 +234,9 @@ import Telemetry.Metrics
 The name is that of the definition with `_` between the parts, such as
 `mailer_repo_query_queue_time`. It does not get your namespace. The tags become the labels, and the
 default labels are added after them.
-`keep`, `drop`, `tag_values` and `unit` work as in `Telemetry.Metrics`. The rules for names, labels and
-help texts above also hold here. `tags` must be a list: a function there stops the start.
+`keep`, `drop`, `tag_values` and `unit` work as in `Telemetry.Metrics`. The rules for names and labels
+above also hold here. In a description, `?` replaces each character that `prometheus` does not
+accept. `tags` must be a list: a function there stops the start.
 
 Definitions with the same name share one metric if their type, labels and buckets agree, also with one
 in `metrics`. Otherwise the start fails. Each definition records by itself, so the same `counter` twice
