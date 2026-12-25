@@ -1,0 +1,221 @@
+defmodule VennacorMetrics do
+  @moduledoc """
+  Records Prometheus metrics without breaking the app.
+
+  Start it first in the supervision tree, with the metrics of the app:
+
+      import VennacorMetrics.Definition
+
+      children = [
+        {VennacorMetrics,
+         namespace: "mailer",
+         default_labels: [environment: "production"],
+         metrics: [
+           counter(:jobs_total, "Jobs", labels: [:queue]),
+           histogram(:send_seconds, "Time to send", buckets: [0.1, 0.5, 1])
+         ]}
+      ]
+
+  Then record from anywhere:
+
+      VennacorMetrics.inc(:jobs_total, queue: "mail")
+      VennacorMetrics.time(:send_seconds, fn -> send_mail(mail) end)
+
+  ## Settings
+
+    * `:namespace` - goes in front of every name. Empty by default.
+    * `:default_labels` - a keyword list of labels added to every metric.
+    * `:metrics` - a list of definitions, see `VennacorMetrics.Definition`.
+    * `:default_buckets` - the buckets of histograms that name none.
+    * `:mistakes` - `:raise` or `:report`. By default mistakes raise under Mix in the
+      `dev` and `test` environments, and are reported to `Logger` everywhere else.
+    * `:vm_metrics` - `true` adds metrics of the Erlang VM.
+    * `:registry` - the name of an existing `prometheus` registry to use.
+  """
+
+  alias VennacorMetrics.Fake
+  alias VennacorMetrics.Instance
+  alias VennacorMetrics.Local
+  alias VennacorMetrics.Metric
+  alias VennacorMetrics.Report
+  alias VennacorMetrics.Settings
+  alias VennacorMetrics.Text
+
+  @type name :: atom() | String.t()
+  @type labels :: keyword() | map()
+
+  @doc "Returns the child specification to start the library in a supervision tree."
+  @spec child_spec(keyword()) :: Supervisor.child_spec()
+  def child_spec(options) do
+    # A supervisor logs the arguments of its children. A function hides the settings.
+    start = {__MODULE__, :start_link, [fn -> options end, __MODULE__]}
+    %{id: __MODULE__, start: start, type: :supervisor}
+  end
+
+  @doc "Starts the library. Returns `{:error, message}` when a setting or definition cannot work."
+  @spec start_link(keyword()) :: Supervisor.on_start()
+  def start_link(options), do: start_link(options, __MODULE__)
+
+  @doc false
+  @spec start_link(keyword() | (-> keyword()), atom()) :: Supervisor.on_start()
+  def start_link(options, instance) when is_function(options, 0),
+    do: start_link(options.(), instance)
+
+  def start_link(options, instance) do
+    with {:ok, config} <- Settings.check(options, instance) do
+      supervisor = [
+        name: instance,
+        strategy: :rest_for_one,
+        max_restarts: 1000,
+        max_seconds: 1
+      ]
+
+      case Supervisor.start_link([{Instance, fn -> config end}], supervisor) do
+        {:error, {:shutdown, {:failed_to_start_child, Instance, message}}} -> {:error, message}
+        started -> started
+      end
+    end
+  end
+
+  @doc "Adds 1 to a counter or gauge."
+  @spec inc(name()) :: :ok
+  def inc(name), do: inc(name, 1, [])
+
+  @doc "Adds an amount to a counter or gauge without labels, or 1 to the series with these labels."
+  @spec inc(name(), number() | labels()) :: :ok
+  def inc(name, labels) when is_list(labels) or is_map(labels), do: inc(name, 1, labels)
+  def inc(name, amount), do: inc(name, amount, [])
+
+  @doc "Adds an amount to the series with these labels. A counter refuses a negative amount."
+  @spec inc(name(), number(), labels()) :: :ok
+  def inc(name, amount, labels), do: record(__MODULE__, :inc, name, amount, labels)
+
+  @doc "Subtracts 1 from a gauge."
+  @spec dec(name()) :: :ok
+  def dec(name), do: dec(name, 1, [])
+
+  @doc "Subtracts an amount from a gauge without labels, or 1 from the series with these labels."
+  @spec dec(name(), number() | labels()) :: :ok
+  def dec(name, labels) when is_list(labels) or is_map(labels), do: dec(name, 1, labels)
+  def dec(name, amount), do: dec(name, amount, [])
+
+  @doc "Subtracts an amount from the series with these labels."
+  @spec dec(name(), number(), labels()) :: :ok
+  def dec(name, amount, labels), do: record(__MODULE__, :dec, name, amount, labels)
+
+  @doc "Replaces the value of a gauge."
+  @spec set(name(), number(), labels()) :: :ok
+  def set(name, value, labels \\ []), do: record(__MODULE__, :set, name, value, labels)
+
+  @doc "Records one value in a histogram."
+  @spec observe(name(), number(), labels()) :: :ok
+  def observe(name, value, labels \\ []), do: record(__MODULE__, :observe, name, value, labels)
+
+  @doc """
+  Runs a function, records in a histogram how many seconds it took, and returns its result.
+  A function that raises, throws or exits is recorded too, and its failure is passed on unchanged.
+  """
+  @spec time(name(), labels(), (-> result)) :: result when result: term()
+  def time(name, labels \\ [], function) do
+    start = System.monotonic_time()
+
+    try do
+      function.()
+    catch
+      kind, reason ->
+        record(__MODULE__, :observe, name, seconds_since(start), labels, :report)
+        :erlang.raise(kind, reason, __STACKTRACE__)
+    else
+      result ->
+        record(__MODULE__, :observe, name, seconds_since(start), labels)
+        result
+    end
+  end
+
+  @doc "Returns the metrics in the Prometheus text format, or an empty string when not running."
+  @spec render() :: String.t()
+  def render, do: render(__MODULE__)
+
+  @doc false
+  @spec render(atom()) :: String.t()
+  def render(instance) do
+    case fetch_text(instance) do
+      {:ok, text} -> text
+      :error -> ""
+    end
+  end
+
+  @doc false
+  @spec fetch_text(atom()) :: {:ok, String.t()} | :error
+  def fetch_text(instance) do
+    case Instance.config(instance) do
+      nil ->
+        not_running()
+        :error
+
+      config ->
+        {:ok, Local.render(config.registry)}
+    end
+  end
+
+  @doc false
+  @spec record(atom(), atom(), term(), term(), term(), :report | nil) :: :ok
+  def record(instance, operation, name, value, labels, mistakes \\ nil) do
+    case Instance.config(instance) do
+      nil ->
+        not_running()
+
+      config ->
+        case find(config, name) do
+          {:ok, metric} -> record_metric(config, metric, operation, value, labels, mistakes)
+          {:error, message} -> mistake(config, message, mistakes)
+        end
+    end
+  end
+
+  @doc false
+  @spec record_metric(map(), Metric.t(), atom(), term(), term(), :report | nil) :: :ok
+  def record_metric(config, metric, operation, value, labels, mistakes) do
+    with {:ok, label_values} <- Metric.check(metric, operation, value, labels),
+         :ok <- keep(config, metric, operation, value, label_values) do
+      :ok
+    else
+      {:error, message} -> mistake(config, message, mistakes)
+      :error -> not_running()
+    end
+  end
+
+  @doc false
+  @spec mistake(map(), String.t(), :report | nil) :: :ok
+  def mistake(config, message, mistakes) do
+    case {Fake.find(config.instance), mistakes} do
+      {nil, _} -> Report.mistake(%{mistakes: mistakes || config.mistakes}, message)
+      {_fake, nil} -> Report.mistake(%{mistakes: :raise}, message)
+      {fake, :report} -> Fake.add_mistake(fake, message)
+    end
+  end
+
+  defp keep(config, metric, operation, value, label_values) do
+    case Fake.find(config.instance) do
+      nil -> Local.record(config.registry, metric, operation, value, label_values)
+      fake -> Fake.record(fake, operation, metric, value, label_values)
+    end
+  end
+
+  defp find(config, name) when is_atom(name) or is_binary(name) do
+    name = to_string(name)
+
+    case config.metrics do
+      %{^name => metric} -> {:ok, metric}
+      _ -> {:error, "unknown metric [#{Text.clean(name)}]"}
+    end
+  end
+
+  defp find(_config, _name), do: {:error, "a metric name must be an atom or a string"}
+
+  defp not_running,
+    do: Report.report("metrics were recorded while VennacorMetrics was not running")
+
+  defp seconds_since(start),
+    do: (System.monotonic_time() - start) / System.convert_time_unit(1, :second, :native)
+end
