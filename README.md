@@ -162,6 +162,9 @@ an hour. They never contain the address, user name or password. The one exceptio
 comes from Redix, the Redis client: if a server sends a corrupt reply, Redix may log its host and
 port, but never the password.
 
+Redix also emits telemetry events of its own. They contain the commands, label values included, for any
+handler that your app attaches to them.
+
 ### Redis permissions
 
 A Redis user with restricted commands needs these, on keys that start with the prefix in braces,

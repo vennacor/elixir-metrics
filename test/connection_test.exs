@@ -297,7 +297,7 @@ defmodule VennacorMetrics.ConnectionTest do
           {silent_at.(2), 300},
           {silent_at.(10), 300},
           {slow.(20), 300},
-          {slow.(700), 1000}
+          {slow.(950), 1000}
         ] do
       stub = Stub.start(answer)
       settings = settings(stub.url <> "/1")
