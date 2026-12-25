@@ -285,7 +285,7 @@ defmodule VennacorMetrics.SharedTest do
       logged =
         logged(fn ->
           long = String.duplicate("a", 190)
-          GenServer.call(name(instance, Sender), :flush)
+          flush(instance)
           :sys.suspend(name(instance, Sender))
           inc_each(instance, for(i <- 1..200, do: long <> "#{i}"))
           :sys.resume(name(instance, Sender))
@@ -537,7 +537,9 @@ defmodule VennacorMetrics.SharedTest do
 
     test "killing processes at any moment never counts twice, and the rest arrives" do
       redis = TestRedis.start()
-      instance = start(redis)
+      # Between taking and writing, so that some of the kills fall there.
+      slow = fn -> Process.sleep(3) && System.os_time(:second) end
+      instance = start(redis, now: slow)
       supervisor = Process.whereis(instance)
 
       for i <- 1..60 do
@@ -545,17 +547,38 @@ defmodule VennacorMetrics.SharedTest do
         flush = Task.async(fn -> flush(instance) end)
         Process.sleep(rem(i, 7))
         process = whereis(instance, Enum.at([Sender, Redis], rem(i, 2)))
-        if process, do: Process.exit(process, :kill)
+        if process, do: kill(process)
+        inc(instance, "after", 1000)
         Task.await(flush)
+        eventually(fn -> flush(instance) && total(redis, "jobs_total") >= i * 1000 end)
       end
 
-      assert total(redis, "jobs_total") <= 60
+      assert_between(total(redis, "jobs_total"), 60_000, 60_060)
+      key = TestRedis.key(redis, ":counter:jobs_total")
+      assert %{~S(["after"]) => "60000"} = TestRedis.dump(redis)[key]
       assert Process.whereis(instance) == supervisor
-      before = total(redis, "jobs_total")
-      eventually(fn -> whereis(instance, Sender) != nil end)
-      inc(instance, "b", 1000)
-      eventually(fn -> flush(instance) && total(redis, "jobs_total") >= 1000 end)
-      assert_between(total(redis, "jobs_total"), before + 1000, 1060)
+    end
+
+    test "callers of flush that gave up leave no rounds behind" do
+      redis = TestRedis.start()
+      up = :atomics.new(1, [])
+
+      {instance, _} =
+        start_proxy(redis, fn _, _, run -> if :atomics.get(up, 1) == 0, do: "", else: run.() end)
+
+      sender = whereis(instance, Sender)
+      inc(instance, "a")
+
+      1..500
+      |> Enum.map(fn _ -> Task.async(fn -> flush(instance) end) end)
+      |> Task.await_many(10_000)
+
+      eventually(fn -> Process.info(sender, :message_queue_len) == {:message_queue_len, 0} end)
+      :atomics.put(up, 1, 1)
+      :sys.get_state(sender)
+      inc(instance, "a")
+      stop_supervised!(instance)
+      assert total(redis, "jobs_total") == 2
     end
 
     test "killing the buffer loses what waits, reports it, and the rest arrives" do
@@ -755,6 +778,36 @@ defmodule VennacorMetrics.SharedTest do
         for part <- [Buffer, Sender, Redis], do: assert(whereis(instance, part) == nil)
       end
     end
+  end
+
+  test "a failed last round names the cause once and does not say that values are kept" do
+    hang_up = Stub.start(fn _, i, _ -> if i == 2, do: :hang_up, else: accept(i) end)
+
+    for {server, message} <- [
+          {closed_port(), "could not store shared metrics before the stop: connection refused"},
+          {hang_up, dropped(@failed)}
+        ] do
+      instance = start(server)
+
+      assert logged(fn ->
+               inc_each(instance, 1..201)
+               stop_supervised!(instance)
+             end) == [message, @stopped]
+    end
+  end
+
+  test "a sender that crashes says that values are kept" do
+    instance = start(closed_port())
+
+    logged =
+      logged(fn ->
+        inc(instance, "a")
+        catch_exit(GenServer.call(name(instance, Sender), :unknown))
+      end)
+
+    assert yet("connection refused") in logged
+    assert [_] = Buffer.waiting(instance)
+    stop_supervised!(instance)
   end
 
   # Answers well up to the command at `index`, and then no more.

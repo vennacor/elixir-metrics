@@ -137,7 +137,7 @@ defmodule VennacorMetrics.ConnectionLogTest do
         capture_log(fn ->
           assert {:ok, supervisor} = VennacorMetrics.start_link(options, instance)
           VennacorMetrics.record(instance, :inc, :jobs_total, 1, [])
-          assert GenServer.call(Sender.name(instance), :flush) == :ok
+          assert VennacorMetrics.flush(instance) == :ok
           VennacorMetrics.record(instance, :inc, :jobs_total, 1, [])
           process = find.()
           stop.(process)

@@ -20,7 +20,8 @@ defmodule VennacorMetrics.Shared.Sender do
 
   @spec flush(atom()) :: :ok
   def flush(instance) do
-    GenServer.call(name(instance), :flush, @timeout)
+    deadline = System.monotonic_time(:millisecond) + @timeout
+    GenServer.call(name(instance), {:flush, deadline}, @timeout)
   catch
     :exit, _ -> :ok
   end
@@ -35,20 +36,32 @@ defmodule VennacorMetrics.Shared.Sender do
           into: %{},
           do: {name, {metric.full_name, Shared.definition(metric, settings)}}
 
-    state = %{instance: instance, settings: settings, metrics: metrics, connection: nil}
+    state = %{
+      instance: instance,
+      settings: settings,
+      metrics: metrics,
+      connection: nil,
+      problem: nil,
+      last: false
+    }
+
     {:ok, state, @interval}
   end
 
   @impl true
-  def handle_call(:flush, _from, state), do: {:reply, :ok, send_round(state), @interval}
+  def handle_call({:flush, deadline}, _from, state) do
+    # A caller that gave up must not cost a round.
+    late = System.monotonic_time(:millisecond) >= deadline
+    {:reply, :ok, if(late, do: state, else: send_round(state)), @interval}
+  end
 
   @impl true
   def handle_info(:timeout, state), do: {:noreply, send_round(state), @interval}
   def handle_info(_message, state), do: {:noreply, state, @interval}
 
   @impl true
-  def terminate(_reason, state) do
-    send_round(state)
+  def terminate(reason, state) do
+    send_round(%{state | last: Buffer.stop?(reason)})
     close(state.settings)
   end
 
@@ -57,20 +70,20 @@ defmodule VennacorMetrics.Shared.Sender do
     do: Map.new(status, fn {key, _} -> {key, :hidden} end)
 
   defp send_round(state) do
-    {connection, messages} =
+    {state, messages} =
       try do
         state.instance |> Buffer.waiting() |> Enum.chunk_every(@group) |> send_groups(state, [])
       catch
         :exit, _ ->
           close(state.settings)
-          {nil, ["dropped shared metrics: the buffer was not running"]}
+          {%{state | connection: nil}, ["dropped shared metrics: the buffer was not running"]}
       end
 
     messages |> Enum.reverse() |> Enum.uniq() |> Enum.each(&Report.report/1)
-    %{state | connection: connection}
+    state
   end
 
-  defp send_groups([], state, messages), do: {state.connection, messages}
+  defp send_groups([], state, messages), do: {state, messages}
 
   defp send_groups([group | rest], %{settings: settings} = state, messages) do
     deadline = System.monotonic_time(:millisecond) + @timeout
@@ -87,15 +100,16 @@ defmodule VennacorMetrics.Shared.Sender do
         {:ok, outcomes} ->
           Buffer.settle(state.instance, outcomes)
           refused = group |> Enum.zip(outcomes) |> Enum.flat_map(&refused(&1, state.metrics))
-          send_groups(rest, %{state | connection: connection}, Enum.reverse(refused, messages))
+          state = %{state | connection: connection, problem: nil}
+          send_groups(rest, state, Enum.reverse(refused, messages))
 
         {:error, problem} ->
           Buffer.settle(state.instance, nil)
-          messages = ["dropped shared metrics: #{problem}" | messages]
-          stop(settings, if(rest == [], do: messages, else: [not_yet(problem) | messages]))
+          kept = if rest == [] or state.last, do: [], else: [not_yet(problem)]
+          stop(state, problem, kept ++ ["dropped shared metrics: #{problem}" | messages])
       end
     else
-      {:error, problem} -> stop(settings, [not_yet(problem) | messages])
+      {:error, problem} -> stop(state, problem, unsent(state, problem) ++ messages)
     end
   end
 
@@ -106,10 +120,18 @@ defmodule VennacorMetrics.Shared.Sender do
     _, _ -> {:error, "sending them failed unexpectedly"}
   end
 
-  defp stop(settings, messages) do
-    close(settings)
-    {nil, messages}
+  defp stop(state, problem, messages) do
+    close(state.settings)
+    {%{state | connection: nil, problem: problem}, messages}
   end
+
+  # The buffer reports that the values of the last round are lost, so only a new cause is named.
+  defp unsent(%{last: true, problem: problem}, problem), do: []
+
+  defp unsent(%{last: true}, problem),
+    do: ["could not store shared metrics before the stop: #{problem}"]
+
+  defp unsent(_state, problem), do: [not_yet(problem)]
 
   defp close(settings), do: Connection.close(Process.whereis(settings.name))
   defp not_yet(problem), do: "could not store shared metrics yet: #{problem}"

@@ -29,7 +29,7 @@ defmodule VennacorMetrics.Shared.Buffer do
   def add(instance, metric, value, label_values) do
     buckets = metric.buckets || []
     bucket = Enum.find_index(buckets, &(value <= &1)) || length(buckets)
-    message = {:add, metric.name, Text.json(label_values), value / 1, metric.buckets && bucket}
+    message = {:add, metric, Text.json(label_values), value / 1, metric.buckets && bucket}
 
     with buffer when is_pid(buffer) <- Process.whereis(name(instance)),
          {:message_queue_len, waiting} <- Process.info(buffer, :message_queue_len) do
@@ -57,6 +57,9 @@ defmodule VennacorMetrics.Shared.Buffer do
   def settle(instance, outcomes),
     do: GenServer.call(name(instance), {:settle, outcomes}, :infinity)
 
+  @spec stop?(term()) :: boolean()
+  def stop?(reason), do: reason in [:normal, :shutdown] or match?({:shutdown, _}, reason)
+
   @spec full(String.t(), pos_integer()) :: String.t()
   def full(name, limit),
     do: "dropped a new series of metric [#{name}]: it has reached its limit of #{limit} series"
@@ -69,7 +72,7 @@ defmodule VennacorMetrics.Shared.Buffer do
     metrics =
       for {name, %{shared: true} = metric} <- metrics, into: %{} do
         %{limit: limit} = Shared.definition(metric, settings)
-        {name, %{name: metric.full_name, limit: limit, series: %{}, accepted: 0}}
+        {name, %{definition: metric, limit: limit, series: %{}, accepted: 0}}
       end
 
     {:ok, %{metrics: metrics, taken: [], round: 0}}
@@ -102,11 +105,11 @@ defmodule VennacorMetrics.Shared.Buffer do
     do: {:reply, :ok, settle_taken(state, outcomes)}
 
   @impl true
-  def terminate(_reason, state) do
+  def terminate(reason, state) do
     {:message_queue_len, unread} = Process.info(self(), :message_queue_len)
 
     if unread > 0 or state.taken != [] or waiting_series(state) != [],
-      do: Report.report(@stopped)
+      do: Report.report(if stop?(reason), do: @stopped, else: @failed)
   end
 
   @impl true
@@ -115,13 +118,25 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   defp not_running, do: Report.report("dropped shared metrics: the buffer was not running")
 
-  defp add(state, {:add, name, member, value, bucket}) do
-    metric = state.metrics[name]
+  defp add(state, {:add, %{name: name} = definition, member, value, bucket}) do
+    case state.metrics[name] do
+      %{definition: ^definition} = metric ->
+        add(state, metric, member, value, bucket)
+
+      # The caller read the definitions of an instance that has ended since.
+      _ ->
+        problem = "the library started again with other metrics"
+        Report.report("dropped values of metric [#{name}]: #{problem}")
+        state
+    end
+  end
+
+  defp add(state, %{definition: %{name: name}} = metric, member, value, bucket) do
     series = metric.series[member]
 
     if series == nil and metric.limit > 0 and
          map_size(metric.series) - metric.accepted >= metric.limit do
-      Report.report(full(metric.name, metric.limit))
+      Report.report(full(metric.definition.full_name, metric.limit))
       state
     else
       series = series || %{waiting: nil, round: 0}

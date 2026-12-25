@@ -205,6 +205,50 @@ defmodule VennacorMetrics.BufferTest do
     end
   end
 
+  test "reports values that it had no time to read before a stop" do
+    config = start([])
+    :sys.suspend(Buffer.name(config.instance))
+    inc(config, "a")
+    assert logged(fn -> stop_supervised!(config.instance) end) == [@stopped]
+  end
+
+  test "a crash is not reported as a stop" do
+    config = start([])
+
+    logged =
+      logged(fn ->
+        inc(config, "a")
+        catch_exit(GenServer.call(Buffer.name(config.instance), :unknown))
+      end)
+
+    assert @failed in logged
+    refute @stopped in logged
+  end
+
+  test "a value for a metric that is unknown or defined differently is reported" do
+    config = start([])
+    inc(config, "a")
+
+    for {metric, labels} <- [
+          {counter(:old_total, "", labels: [:queue], shared: true), ["secret"]},
+          {counter(:jobs_total, "", labels: [:queue, :user], shared: true), ["a", "secret"]},
+          {histogram(:jobs_total, "", labels: [:queue], shared: true), ["secret"]}
+        ] do
+      shared = [url: "redis://localhost", namespace: "app"]
+      {:ok, old} = Settings.check([shared: shared, metrics: [metric]], config.instance)
+      name = to_string(metric.name)
+
+      assert logged(fn ->
+               add(old, name, 1, labels)
+               :sys.get_state(Buffer.name(config.instance))
+             end) == [
+               "dropped values of metric [#{name}]: the library started again with other metrics"
+             ]
+    end
+
+    assert [{"jobs_total", ~S(["a"]), 1.0, _}] = send_round(config)
+  end
+
   test "a value for a buffer that is gone is reported" do
     config = start([])
     stop_supervised!(config.instance)
