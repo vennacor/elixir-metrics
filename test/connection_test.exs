@@ -254,6 +254,26 @@ defmodule VennacorMetrics.ConnectionTest do
     end
   end
 
+  test "tells a refused database from a refused login" do
+    login = "Redis refused the login"
+    unknown = "ERR unknown command 'SELECT'"
+    cluster = "ERR SELECT is not allowed in cluster mode"
+
+    for {index, path, reply, message} <- [
+          {1, "/1", cluster, "Redis answered: " <> cluster},
+          {1, "/1", unknown <> ", with args beginning with: '1' ", "Redis answered: " <> unknown},
+          {1, "/1", "ERR invalid DB index", "Redis answered: ERR invalid DB index"},
+          {0, "/1", "ERR unknown command 'AUTH', with args beginning with: 'select' ", login},
+          {0, "/1", "ERR invalid password", login},
+          {0, "", "ERR no user may select this", login}
+        ] do
+      stub =
+        Stub.start(fn _, at, _ -> if at == index, do: "-#{reply}\r\n", else: "+OK\r\n" end)
+
+      assert write(nil, settings(stub.url <> path), some_entries(1)) == {:error, message}
+    end
+  end
+
   test "a connection that is refused later is not tried again" do
     stub = answering(3, "-LOADING Redis is loading the dataset in memory\r\n")
     settings = settings(stub.url)

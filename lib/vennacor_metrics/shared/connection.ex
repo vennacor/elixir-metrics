@@ -113,7 +113,7 @@ defmodule VennacorMetrics.Shared.Connection do
     :timer.cancel(timer)
 
     with {:error, reason} <- result do
-      if address.password && login?(reason),
+      if address.password && login?(reason, address.database),
         do: {:error, "Redis refused the login"},
         else: {:error, problem(reason, deadline)}
     end
@@ -198,11 +198,13 @@ defmodule VennacorMetrics.Shared.Connection do
 
   defp outcome(_reply), do: :unexpected
 
-  # Redix does not tell a refused AUTH from a refused SELECT.
-  defp login?(%Redix.Error{message: "ERR " <> text}),
-    do: not String.starts_with?(text, ["DB index", "invalid DB index"])
+  # Redix does not tell a refused AUTH from a refused SELECT, which is only sent for a database.
+  defp login?(%Redix.Error{message: "ERR " <> text}, database) do
+    [text | _] = String.split(text, ", with args", parts: 2)
+    database == 0 or not (text =~ ~r/DB index|SELECT/i)
+  end
 
-  defp login?(_reason), do: false
+  defp login?(_reason, _database), do: false
 
   # Leaves out the text of an unknown reason, which can contain the address.
   defp problem(reason, deadline) do
