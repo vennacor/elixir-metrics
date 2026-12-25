@@ -17,7 +17,7 @@ defmodule VennacorMetrics.Instance do
     stop_previous(config(instance))
     cleanup(instance)
 
-    metrics = Map.values(config.metrics)
+    metrics = local_metrics(config)
     collectors = if config.vm_metrics, do: Local.missing_vm_collectors(registry), else: []
 
     case Local.taken_name(registry, collectors, Enum.map(metrics, & &1.full_name)) do
@@ -52,10 +52,13 @@ defmodule VennacorMetrics.Instance do
 
   defp cleanup(instance) do
     if config = config(instance) do
-      Local.deregister(config.registry, Map.values(config.metrics), config.collectors)
+      Local.deregister(config.registry, local_metrics(config), config.collectors)
       :persistent_term.erase({__MODULE__, instance})
     end
 
     :ok
   end
+
+  defp local_metrics(config),
+    do: for({_, %{shared: false} = metric} <- config.metrics, do: metric)
 end

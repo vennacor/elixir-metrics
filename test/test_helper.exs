@@ -1,4 +1,5 @@
-ExUnit.start(assert_receive_timeout: 5000)
+excluded = if System.get_env("REDIS_URL"), do: [], else: [:redis]
+ExUnit.start(assert_receive_timeout: 5000, exclude: excluded)
 
 defmodule VennacorMetrics.Instances do
   import ExUnit.Callbacks

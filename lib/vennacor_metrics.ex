@@ -197,6 +197,7 @@ defmodule VennacorMetrics do
 
   defp keep(config, metric, operation, value, label_values) do
     case Fake.find(config.instance) do
+      nil when metric.shared -> :ok
       nil -> Local.record(config.registry, metric, operation, value, label_values)
       fake -> Fake.record(fake, operation, metric, value, label_values)
     end

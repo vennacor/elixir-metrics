@@ -10,6 +10,7 @@ defmodule VennacorMetrics.MixProject do
       elixir: "~> 1.17",
       description: "Records Prometheus metrics without breaking the app.",
       consolidate_protocols: Mix.env() != :test,
+      elixirc_paths: if(Mix.env() == :test, do: ["lib", "test/support"], else: ["lib"]),
       deps: deps(),
       package: package(),
       source_url: @source_url
@@ -23,7 +24,9 @@ defmodule VennacorMetrics.MixProject do
   defp deps do
     [
       {:prometheus, "~> 6.1"},
-      {:plug, "~> 1.16", optional: true}
+      {:redix, "~> 1.10"},
+      {:plug, "~> 1.16", optional: true},
+      {:jason, "~> 1.4", only: :test}
     ]
   end
 
