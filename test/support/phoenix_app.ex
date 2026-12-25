@@ -72,6 +72,7 @@ defmodule VennacorMetrics.PhoenixApp do
     get("/broken-page", Controller, :error)
     get("/bad-request", Controller, :bad_request)
     get("/throw", Controller, :throw)
+    put("/put-throw", Controller, :throw)
     get("/exit", Controller, :exit)
     get("/late", Controller, :late)
     get("/chunked", Controller, :chunked)
@@ -81,6 +82,11 @@ defmodule VennacorMetrics.PhoenixApp do
     match(:*, "/any", Controller, :ok)
     forward("/in", Inner)
     forward("/text", Text)
+
+    scope "/closed-in" do
+      pipe_through(:closed)
+      forward("/", Inner)
+    end
 
     scope "/closed" do
       pipe_through(:closed)

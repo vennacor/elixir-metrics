@@ -38,6 +38,11 @@ defmodule VennacorMetrics.HttpTest do
      {"GET", "unmatched", 404}},
     {"an overridden method", {"POST", "/users/1", @form, "_method=put"},
      {"PUT", "/users/:id", 200}},
+    {"a throw after an overridden method", {"POST", "/put-throw", @form, "_method=put"},
+     {"PUT", "/put-throw", 500}},
+    {"an overridden method without a route", {"POST", "/nope", @form, "_method=put"},
+     {"PUT", "unmatched", 404}},
+    {"a halt before a forward", {"GET", "/closed-in/deep/1"}, {"GET", "unmatched", 403}},
     {"a halt before the router", {"GET", "/halted"}, {"GET", "unmatched", 401}},
     {"a halt in a pipeline", {"GET", "/closed/1"}, {"GET", "/closed/:id", 403}},
     {"a path below an excepted one", {"GET", "/health/1"}, {"GET", "/health/:id", 200}}

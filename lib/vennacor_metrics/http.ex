@@ -36,7 +36,7 @@ defmodule VennacorMetrics.Http do
   defp handle([:phoenix, :endpoint, :start], %{conn: conn}, instance, _except) do
     request = %{
       start: System.monotonic_time(),
-      head?: conn.method == "HEAD",
+      method: if(conn.method == "HEAD", do: "HEAD"),
       route: "",
       plug: nil
     }
@@ -47,7 +47,9 @@ defmodule VennacorMetrics.Http do
   defp handle([:phoenix, :router_dispatch, :start], metadata, instance, _except) do
     if request = Process.get({__MODULE__, instance}) do
       route = join(request.route, metadata.route)
-      Process.put({__MODULE__, instance}, %{request | route: route, plug: metadata.plug})
+      method = request.method || metadata.conn.method
+      request = %{request | method: method, route: route, plug: metadata.plug}
+      Process.put({__MODULE__, instance}, request)
     end
   end
 
@@ -62,14 +64,19 @@ defmodule VennacorMetrics.Http do
 
     if request && !conn.private[:vennacor_metrics_scrape] && conn.request_path not in except do
       seconds = VennacorMetrics.seconds_since(request.start)
-      labels = [method: method(request, conn), route: route(request), status: status]
+
+      labels = [
+        method: method(request.method || conn.method),
+        route: route(request),
+        status: status
+      ]
+
       VennacorMetrics.record(instance, :observe, @name, seconds, labels, :report)
     end
   end
 
-  defp method(%{head?: true}, _conn), do: "HEAD"
-  defp method(_request, %{method: method}) when method in @methods, do: method
-  defp method(_request, _conn), do: "OTHER"
+  defp method(method) when method in @methods, do: method
+  defp method(_method), do: "OTHER"
 
   defp route(%{plug: nil}), do: "unmatched"
 

@@ -217,7 +217,7 @@ This exports the histogram `mailer_http_request_duration_seconds` with these lab
 | Label | Value |
 | --- | --- |
 | `method` | `GET`, `HEAD`, `POST`, `PUT`, `PATCH`, `DELETE` or `OPTIONS`, and `OTHER` for any other |
-| `route` | The route as in the router, such as `/users/:id`, or `unmatched` when there is none |
+| `route` | The route as in the router, such as `/users/:id`, or `unmatched` when there is none, or when a pipeline refuses the request before a forwarded router |
 | `status` | The status of the answer |
 
 It needs the line that Phoenix generates in the endpoint. Requests that a plug above it answers are
@@ -231,8 +231,8 @@ Each answered request that reaches this line is recorded once, also when the app
 exits. The time runs from this line until the answer starts, so a long download counts only until its
 first byte. If your error page itself fails, `status` is the one that the page was for.
 
-With `debug_errors: true`, which Phoenix sets in `dev`, missing pages, throws and exits are not
-recorded, because Phoenix then sends no event for them.
+With `debug_errors: true`, which Phoenix sets in `dev`, missing pages, throws, exits and
+unreadable bodies are not recorded, because Phoenix then sends no event for them.
 
 Requests that [`VennacorMetrics.Plug`](#serving-the-metrics) answers are not recorded. To leave out
 other paths, give them in full:
