@@ -464,6 +464,10 @@ cannot be `async`.
 What a fake catches changes no real metric, and `render/0` does not show it. A mistake that cannot
 raise, such as one in `time` when the function itself fails, fails the test at its end.
 
+## Demo
+
+[`demo/`](demo/README.md) is a Django shop and an Elixir worker that add up one counter through Redis.
+
 ## License
 
 MIT. See the `LICENSE` file.

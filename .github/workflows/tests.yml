@@ -71,3 +71,30 @@ jobs:
           otp-version: ${{ matrix.version.otp }}
       - run: mix deps.get
       - run: mix test --warnings-as-errors
+
+  demo:
+    runs-on: ubuntu-latest
+    env:
+      MIX_ENV: test
+    steps:
+      - uses: actions/checkout@v7
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: '1.20'
+          otp-version: '29'
+      - run: mix deps.get --check-locked
+        working-directory: demo/worker
+      - run: mix format --check-formatted
+        working-directory: demo/worker
+      - run: mix compile --warnings-as-errors
+        working-directory: demo/worker
+      - run: mix deps.unlock --check-unused
+        working-directory: demo/worker
+      - run: mix test --warnings-as-errors
+        working-directory: demo/worker
+      - run: docker compose -f demo/docker-compose.yml up -d --build --wait
+      - run: python3 demo/check.py
+      - run: docker compose -f demo/docker-compose.yml logs
+        if: failure()
+      - run: docker compose -f demo/docker-compose.yml down -v
+        if: always()

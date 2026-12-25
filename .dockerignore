@@ -1,0 +1,6 @@
+*
+!mix.exs
+!lib
+!demo/worker
+demo/worker/_build
+demo/worker/deps
