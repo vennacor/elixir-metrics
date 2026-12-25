@@ -58,9 +58,9 @@ defmodule VennacorMetrics.QueueSizes do
     empty = for queue <- queues, state <- Map.values(@states), into: %{}, do: {{queue, state}, 0}
 
     sizes =
-      Enum.reduce(rows, empty, fn [queue, state, size, _age], sizes ->
-        Map.update!(sizes, {queue, @states[state]}, &(&1 + size))
-      end)
+      for [queue, state, size, _age] <- rows, is_map_key(@states, state), reduce: empty do
+        sizes -> Map.update!(sizes, {queue, @states[state]}, &(&1 + size))
+      end
 
     ages = for [queue, "available", _size, age] <- rows, into: %{}, do: {queue, max(age, 0)}
 
@@ -77,21 +77,16 @@ defmodule VennacorMetrics.QueueSizes do
     _, _ -> Telemetry.report(instance, "the sizes of the queues were not measured")
   end
 
-  # Older databases do not know every state, and refuse a query that names an unknown one.
+  # Unfinished states sort before `completed`, and older databases refuse the name of a newer one.
   @spec statement(String.t() | false | nil) :: String.t()
   def statement(prefix) do
     schema = if prefix, do: ~s("#{String.replace(prefix, ~s("), ~s(""))}".), else: ""
-    states = Enum.map_join(Map.keys(@states), ", ", &"'#{&1}'")
 
     """
     SELECT queue, state::text, count(*),
       extract(epoch FROM timezone('UTC', now()) - min(scheduled_at))::float
     FROM #{schema}oban_jobs
-    WHERE state = ANY (ARRAY(
-        SELECT state FROM unnest(enum_range(NULL::#{schema}oban_job_state)) AS state
-        WHERE state::text IN (#{states})
-      ))
-      AND queue = ANY ($1)
+    WHERE state < 'completed' AND queue = ANY ($1)
     GROUP BY queue, state
     """
   end

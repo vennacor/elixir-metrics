@@ -296,7 +296,8 @@ and needs PostgreSQL:
 
 One query through Oban's own repo measures them, first after one second and then every 15 seconds. While
 Oban does not run, there is no query. If a query fails, that is reported. In both cases the last values
-stay.
+stay. A misspelled `oban` name, or an app without Oban, looks the same as an Oban that does not run: no
+gauges and no message, so check the name if the gauges are missing.
 
 Every node with this setting measures the same queues, so a dashboard must take the maximum over the
 nodes, not the sum:

@@ -402,6 +402,26 @@ defmodule VennacorMetrics.JobsPostgresTest do
     assert sizes(instance)[{"oban", "mail", "delayed"}] == 1
   end
 
+  test "leaves out a state that it does not know", %{repo: repo} do
+    ObanApp.migrate(repo, @old_prefix)
+
+    ObanApp.sql(
+      repo,
+      ~s(ALTER TYPE "#{@old_prefix}".oban_job_state ADD VALUE 'new' BEFORE 'completed')
+    )
+
+    ObanApp.start_oban(repo, name: Oban, prefix: @old_prefix, queues: [])
+    for state <- ["new", "available"], do: ObanApp.insert(repo, @old_prefix, "mail", state, 1)
+    instance = start_sizes(queues: [:mail])
+    assert Instances.logged(fn -> measure(instance) end) == []
+
+    assert sizes(instance) == %{
+             {"oban", "mail", "pending"} => 1,
+             {"oban", "mail", "delayed"} => 0,
+             {"oban", "mail", "reserved"} => 0
+           }
+  end
+
   test "measures without a prefix", %{repo: repo} do
     own = ObanApp.start_repo(:metrics_test_own_repo, search_path: @other_prefix)
     ObanApp.start_oban(own, name: Oban, prefix: false, queues: [])
@@ -466,16 +486,18 @@ defmodule VennacorMetrics.JobsPostgresTest do
     assert_receive :unlocked
   end
 
-  test "Oban's index is used", %{repo: repo} do
-    ObanApp.Repo.put_dynamic_repo(repo)
+  test "many completed jobs are not read", %{repo: repo} do
+    ObanApp.sql(repo, """
+    INSERT INTO "#{@prefix}".oban_jobs (queue, state, worker, args)
+    SELECT 'mail', 'completed', 'Worker', '{}' FROM generate_series(1, 50000)
+    """)
 
-    {:ok, plan} =
-      ObanApp.Repo.transaction(fn ->
-        ObanApp.sql(repo, "SET LOCAL enable_seqscan = off")
-        explain = "EXPLAIN " <> QueueSizes.statement(@prefix)
-        ObanApp.sql(repo, explain, [["mail"]]).rows |> Enum.join("\n")
-      end)
+    for _ <- 1..50, do: ObanApp.insert(repo, @prefix, "mail", "available", 1)
+    ObanApp.sql(repo, ~s(ANALYZE "#{@prefix}".oban_jobs))
 
-    assert plan =~ ~r/Index Cond: \(\(state = ANY .*\) AND \(queue = ANY/
+    explain = "EXPLAIN " <> QueueSizes.statement(@prefix)
+    plan = Enum.join(ObanApp.sql(repo, explain, [["mail"]]).rows, "\n")
+    refute plan =~ "Seq Scan"
+    assert plan =~ "Index Cond: ((state < "
   end
 end

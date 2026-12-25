@@ -37,22 +37,11 @@ defmodule VennacorMetrics.Jobs do
       "a job was not recorded",
       fn [:oban, :job, event], measurements, %{conf: conf, job: job, state: state} ->
         labels = [connection: connection(conf.name), queue: job.queue, job_class: job.worker]
-        duration = seconds(measurements.duration)
-        labels_with_status = [status: status(event, state)] ++ labels
+        status = status(event, state)
+        observe(instance, @duration, measurements.duration, [status: status] ++ labels)
 
-        VennacorMetrics.record(
-          instance,
-          :observe,
-          @duration,
-          duration,
-          labels_with_status,
-          :report
-        )
-
-        if job.attempt == 1 and job.meta["snoozed"] in [nil, 0] do
-          wait = max(seconds(measurements.queue_time), 0)
-          VennacorMetrics.record(instance, :observe, @wait, wait, labels, :report)
-        end
+        if job.attempt == 1 and job.meta["snoozed"] in [nil, 0],
+          do: observe(instance, @wait, max(measurements.queue_time, 0), labels)
       end
     )
   end
@@ -65,5 +54,8 @@ defmodule VennacorMetrics.Jobs do
   defp status(:exception, _state), do: "failed"
   defp status(:stop, _state), do: "processed"
 
-  defp seconds(native), do: native / System.convert_time_unit(1, :second, :native)
+  defp observe(instance, name, native, labels) do
+    seconds = native / System.convert_time_unit(1, :second, :native)
+    VennacorMetrics.record(instance, :observe, name, seconds, labels, :report)
+  end
 end

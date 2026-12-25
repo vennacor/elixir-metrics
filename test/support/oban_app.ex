@@ -79,7 +79,7 @@ defmodule VennacorMetrics.ObanApp do
       get_dynamic_repo: fn -> repo end,
       notifier: Oban.Notifiers.Isolated,
       peer: Oban.Peers.Isolated,
-      stage_interval: 50,
+      stage_interval: if(options[:queues] == [], do: :infinity, else: 50),
       shutdown_grace_period: 100
     ]
 
