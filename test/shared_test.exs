@@ -244,6 +244,7 @@ defmodule VennacorMetrics.SharedTest do
 
       assert logged(fn ->
                inc_each(instance, 1..2000)
+               eventually(fn -> total(redis, "jobs_total") == 2000 end)
                stop_supervised!(instance)
              end) == []
 
