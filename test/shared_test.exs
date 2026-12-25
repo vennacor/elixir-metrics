@@ -244,6 +244,7 @@ defmodule VennacorMetrics.SharedTest do
 
       assert logged(fn ->
                inc_each(instance, 1..2000)
+               eventually(fn -> total(redis, "jobs_total") == 2000 end)
                stop_supervised!(instance)
              end) == []
 
@@ -451,7 +452,7 @@ defmodule VennacorMetrics.SharedTest do
 
       assert logged == [dropped(@failed), yet(@failed)]
       flush(instance)
-      assert total(redis, "jobs_total") == 300
+      eventually(fn -> total(redis, "jobs_total") == 300 end)
     end
 
     test "a value recorded while its group is being sent is counted once" do

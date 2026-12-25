@@ -336,11 +336,17 @@ defmodule VennacorMetrics.ConnectionTest do
   end
 
   test "leaves no connection when its owner is killed while connecting" do
-    for url <- [full_server(), Stub.start(fn _, _, _ -> "" end).url] do
+    stub = Stub.start(fn _, _, _ -> "" end)
+
+    for {url, connecting?} <- [
+          {full_server(), fn -> true end},
+          {stub.url, fn -> Stub.commands(stub) == ["AUTH"] end}
+        ] do
       settings = settings(url)
-      owner = spawn(fn -> Connection.ready(nil, settings, deadline()) end)
+      owner = spawn(fn -> Connection.ready(nil, settings, deadline(60_000)) end)
       connection = wait_for(fn -> Process.whereis(settings.name) end)
       socket_owner = wait_for(fn -> socket_owner(connection) end)
+      wait_for(connecting?)
       monitors = for pid <- [connection, socket_owner], do: Process.monitor(pid)
       Process.exit(owner, :kill)
       for monitor <- monitors, do: assert_receive({:DOWN, ^monitor, _, _, _})
