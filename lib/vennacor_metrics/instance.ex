@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Instance do
   @moduledoc false
   use GenServer
 
+  alias VennacorMetrics.Http
   alias VennacorMetrics.Local
   alias VennacorMetrics.Shared.Buffer
   alias VennacorMetrics.Shared.Sender
@@ -34,6 +35,7 @@ defmodule VennacorMetrics.Instance do
         :persistent_term.put({__MODULE__, instance}, config)
         Local.register(registry, metrics, collectors)
         Telemetry.Definitions.attach(instance, config.telemetry)
+        if config.http_requests, do: Http.attach(instance, config.http_requests)
         {:ok, instance}
 
       name ->

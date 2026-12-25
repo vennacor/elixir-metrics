@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Settings do
   @moduledoc false
 
   alias VennacorMetrics.Definition
+  alias VennacorMetrics.Http
   alias VennacorMetrics.Metric
   alias VennacorMetrics.Shared
   alias VennacorMetrics.Telemetry.Definitions
@@ -16,7 +17,8 @@ defmodule VennacorMetrics.Settings do
     :vm_metrics,
     :registry,
     :shared,
-    :telemetry
+    :telemetry,
+    :http_requests
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
   @largest 1.7976931348623157e308
@@ -47,6 +49,9 @@ defmodule VennacorMetrics.Settings do
     telemetry = Keyword.get(options, :telemetry, [])
     ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
 
+    http_requests = http_requests(Keyword.get(options, :http_requests, false))
+    built_in = if http_requests, do: [Http.definition()], else: []
+
     %{
       instance: instance,
       registry: registry,
@@ -54,9 +59,25 @@ defmodule VennacorMetrics.Settings do
       vm_metrics: vm_metrics,
       shared: shared,
       telemetry: telemetry,
-      metrics: metrics(options, shared, Definitions.convert(telemetry))
+      http_requests: http_requests,
+      metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))
     }
   end
+
+  defp http_requests(false), do: nil
+  defp http_requests(true), do: []
+
+  defp http_requests(except: paths) do
+    ensure(
+      proper_list?(paths) and Enum.all?(paths, &match?("/" <> _, &1)),
+      "http_requests: except must be a list of paths that start with a slash"
+    )
+
+    paths
+  end
+
+  defp http_requests(_other),
+    do: invalid("http_requests must be true, false or [except: [path]]")
 
   defp shared(nil, _instance), do: nil
 
@@ -67,7 +88,7 @@ defmodule VennacorMetrics.Settings do
     end
   end
 
-  defp metrics(options, shared, telemetry) do
+  defp metrics(options, built_in, shared, telemetry) do
     defaults = %{
       namespace: namespace(Keyword.get(options, :namespace, ""), "namespace"),
       labels: default_labels(Keyword.get(options, :default_labels, []), "default label"),
@@ -77,7 +98,7 @@ defmodule VennacorMetrics.Settings do
     definitions = Keyword.get(options, :metrics, [])
     ensure(proper_list?(definitions), "metrics must be a list of definitions")
 
-    (Enum.map(definitions, &metric(&1, defaults, shared)) ++
+    (Enum.map(built_in ++ definitions, &metric(&1, defaults, shared)) ++
        Enum.map(telemetry, &metric(&1, %{defaults | namespace: ""}, shared)))
     |> Enum.reduce(%{}, &add/2)
     |> check_series()

@@ -1,4 +1,8 @@
 excluded = if System.get_env("REDIS_URL"), do: [], else: [:redis]
+
+# Phoenix's own handlers fail on the made-up events of some tests, and log that.
+for %{id: {Phoenix.Logger, _} = id} <- :telemetry.list_handlers([]), do: :telemetry.detach(id)
+
 ExUnit.start(assert_receive_timeout: 5000, exclude: excluded)
 
 defmodule VennacorMetrics.Instances do

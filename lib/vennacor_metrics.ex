@@ -35,6 +35,8 @@ defmodule VennacorMetrics do
       `:url`, `:namespace`, `:prefix`, `:default_labels`, `:max_series`, `:max_series_for` and
       `:send`. The README explains them.
     * `:telemetry` - a list of `Telemetry.Metrics` definitions to record. The README explains them.
+    * `:http_requests` - `true` measures the requests of a Phoenix app, and
+      `[except: ["/health"]]` leaves out some paths.
   """
 
   alias VennacorMetrics.Fake
@@ -242,6 +244,8 @@ defmodule VennacorMetrics do
   defp not_running,
     do: Report.report("metrics were recorded while VennacorMetrics was not running")
 
-  defp seconds_since(start),
+  @doc false
+  @spec seconds_since(integer()) :: float()
+  def seconds_since(start),
     do: (System.monotonic_time() - start) / System.convert_time_unit(1, :second, :native)
 end
