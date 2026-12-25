@@ -35,13 +35,13 @@ defmodule VennacorMetrics.SettingsTest do
       {[default_buckets: [2, 1]], "the default #{ascending}"},
       {[metrics: :none], "metrics must be a list of definitions"},
       {[metrics: [1 | 2]], "metrics must be a list of definitions"},
-      {[metrics: [:jobs_total]], "metrics can only hold definitions, not [jobs_total]"},
+      {[metrics: [:jobs_total]], "metrics can only hold definitions"},
       {[metrics: [counter("1st", "")]], "invalid metric name [1st]"},
       {[metrics: [counter("1st", "")], namespace: "app"], "invalid metric name [1st]"},
       {[metrics: [counter("a b", "")]], "invalid metric name [a b]"},
       {[metrics: [counter("a\n", "")]], "invalid metric name [a\n]"},
       {[metrics: [counter("", "")]], "invalid metric name []"},
-      {[metrics: [counter(1, "")]], "invalid metric name [1]"},
+      {[metrics: [counter(1, "")]], "invalid metric name [not text]"},
       {[metrics: [counter(:a, nil)]], "metric [a]: help must be text"},
       {[metrics: [counter(:a, "\xFF")]], "metric [a]: help must be text"},
       {[metrics: [counter(:a, "Costs in €")]],
@@ -53,8 +53,10 @@ defmodule VennacorMetrics.SettingsTest do
       {[metrics: [counter(:a, "", labels: ["b c"])]], "metric [a]: invalid label name [b c]"},
       {[metrics: [counter(:a, "", labels: ["b:c"])]], "metric [a]: invalid label name [b:c]"},
       {[metrics: [counter(:a, "", labels: [:__b])]], "metric [a]: invalid label name [__b]"},
-      {[metrics: [counter(:a, "", labels: [{:b, 1}])]],
-       "metric [a]: invalid label name [{:b, 1}]"},
+      {[metrics: [counter(:a, "", labels: [b: "secret"])]],
+       "metric [a]: invalid label name [not text]"},
+      {[metrics: [[b: "secret"]]], "metrics can only hold definitions"},
+      {[namespace: [b: "secret"]], "invalid namespace [not text]"},
       {[metrics: [counter(:a, "", labels: [:b, "b"])]], "metric [a]: label [b] is listed twice"},
       {[metrics: [counter(:a, "", labels: [:b])], default_labels: [b: 1]],
        "metric [a]: label [b] is also a default label"},
@@ -91,6 +93,19 @@ defmodule VennacorMetrics.SettingsTest do
         ] do
       assert error(metrics: [first, second]) == "metric [a] is already defined differently"
     end
+  end
+
+  test "refuses a metric with the name of a histogram's own series" do
+    for suffix <- ["_bucket", "_count", "_sum"], other <- [&counter/2, &gauge/2, &histogram/2] do
+      metrics = [histogram(:a, ""), other.("a#{suffix}", "")]
+      message = "metric [a#{suffix}] has the name of a series of histogram [a]"
+
+      assert error(metrics: metrics) == message
+      assert error(metrics: Enum.reverse(metrics), namespace: "app") == message
+    end
+
+    assert {:ok, _} =
+             Settings.check([metrics: [gauge(:a, ""), counter(:a_count, "")]], :settings_test)
   end
 
   test "takes the same definition twice as one metric" do

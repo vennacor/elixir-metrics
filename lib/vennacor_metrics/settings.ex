@@ -74,7 +74,17 @@ defmodule VennacorMetrics.Settings do
 
       Map.put(metrics, metric.name, first)
     end)
+    |> check_series()
     |> check_shared()
+  end
+
+  defp check_series(metrics) do
+    for {name, %{kind: :histogram}} <- metrics,
+        series <- ["#{name}_bucket", "#{name}_count", "#{name}_sum"],
+        is_map_key(metrics, series),
+        do: invalid("metric [#{series}] has the name of a series of histogram [#{name}]")
+
+    metrics
   end
 
   defp check_shared(metrics) do
@@ -111,8 +121,7 @@ defmodule VennacorMetrics.Settings do
     }
   end
 
-  defp metric(other, _defaults),
-    do: invalid("metrics can only hold definitions, not [#{show(other)}]")
+  defp metric(_other, _defaults), do: invalid("metrics can only hold definitions")
 
   defp help("", _name, full_name), do: full_name
 
@@ -216,7 +225,7 @@ defmodule VennacorMetrics.Settings do
 
   defp show(value) when is_binary(value), do: Text.clean(value)
   defp show(value) when is_atom(value), do: Atom.to_string(value)
-  defp show(value), do: inspect(value)
+  defp show(_value), do: "not text"
 
   defp check_known(options, known, message) do
     for {option, _} <- options, option not in known, do: invalid("#{message} [#{option}]")

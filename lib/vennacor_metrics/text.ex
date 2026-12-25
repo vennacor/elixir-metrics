@@ -5,6 +5,8 @@ defmodule VennacorMetrics.Text do
 
   @spec clean(String.t()) :: String.t()
   def clean(text) when is_binary(text) do
+    # A character has at most four bytes, so the rest cannot matter.
+    text = binary_part(text, 0, min(byte_size(text), 4 * @length))
     text = if String.valid?(text), do: text, else: String.replace_invalid(text, "?")
 
     # Without the copy, a short piece of a large binary keeps all of it in memory.

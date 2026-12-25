@@ -64,12 +64,11 @@ defmodule VennacorMetrics.Local do
       registry: registry,
       name: metric.full_name,
       help: metric.help,
-      labels: metric.labels ++ Enum.map(metric.default_labels, &elem(&1, 0))
+      labels: metric.labels ++ Enum.map(metric.default_labels, &elem(&1, 0)),
+      # Otherwise `prometheus` takes a unit from names like `wait_seconds` and divides the values.
+      duration_unit: false
     ]
 
-    # Otherwise `prometheus` takes a unit from names like `wait_seconds` and divides the values.
-    if metric.kind == :histogram,
-      do: spec ++ [buckets: metric.buckets, duration_unit: false],
-      else: spec
+    if metric.kind == :histogram, do: spec ++ [buckets: metric.buckets], else: spec
   end
 end

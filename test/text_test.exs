@@ -43,6 +43,14 @@ defmodule VennacorMetrics.TextTest do
     end
   end
 
+  test "does not read a large text to its end" do
+    large = String.duplicate("\xFF", 5_000_000)
+    {:reductions, before} = Process.info(self(), :reductions)
+    assert Text.clean(large) == String.duplicate("?", 200)
+    {:reductions, later} = Process.info(self(), :reductions)
+    assert later - before < 100_000
+  end
+
   test "does not keep the text it was cut from" do
     large = String.duplicate("a", 100_000)
 

@@ -62,6 +62,27 @@ defmodule VennacorMetrics.LocalTest do
   end
 
   describe "the text" do
+    test "gives values as recorded, whatever unit the name ends with" do
+      units = ~w(microseconds milliseconds seconds minutes hours days)
+
+      start(
+        metrics:
+          for unit <- units do
+            [gauge("whole_#{unit}", ""), gauge("part_#{unit}", ""), counter("c_#{unit}", "")]
+          end
+          |> List.flatten()
+      )
+
+      for unit <- units do
+        VennacorMetrics.set("whole_#{unit}", 5)
+        VennacorMetrics.set("part_#{unit}", 7.5)
+        VennacorMetrics.inc("c_#{unit}", 2.5)
+      end
+
+      expected = for unit <- units, do: ["whole_#{unit} 5", "part_#{unit} 7.5", "c_#{unit} 2.5"]
+      assert Enum.sort(lines()) == expected |> List.flatten() |> Enum.sort()
+    end
+
     test "of a counter" do
       start(
         namespace: "app",
