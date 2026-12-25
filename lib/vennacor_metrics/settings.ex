@@ -3,7 +3,9 @@ defmodule VennacorMetrics.Settings do
 
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Http
+  alias VennacorMetrics.Jobs
   alias VennacorMetrics.Metric
+  alias VennacorMetrics.QueueSizes
   alias VennacorMetrics.Shared
   alias VennacorMetrics.Telemetry.Definitions
   alias VennacorMetrics.Text
@@ -18,7 +20,9 @@ defmodule VennacorMetrics.Settings do
     :registry,
     :shared,
     :telemetry,
-    :http_requests
+    :http_requests,
+    :jobs,
+    :queue_sizes
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
   @largest 1.7976931348623157e308
@@ -50,7 +54,16 @@ defmodule VennacorMetrics.Settings do
     ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
-    built_in = if http_requests, do: [Http.definition()], else: []
+
+    jobs = Keyword.get(options, :jobs, false)
+    ensure(is_boolean(jobs), "jobs must be true or false")
+
+    queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
+
+    built_in =
+      if(http_requests, do: [Http.definition()], else: []) ++
+        if(jobs, do: Jobs.definitions(), else: []) ++
+        if(queue_sizes, do: QueueSizes.definitions(), else: [])
 
     %{
       instance: instance,
@@ -60,6 +73,8 @@ defmodule VennacorMetrics.Settings do
       shared: shared,
       telemetry: telemetry,
       http_requests: http_requests,
+      jobs: jobs,
+      queue_sizes: queue_sizes,
       metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))
     }
   end
@@ -78,6 +93,38 @@ defmodule VennacorMetrics.Settings do
 
   defp http_requests(_other),
     do: invalid("http_requests must be true, false or [except: [path]]")
+
+  defp queue_sizes(nil), do: nil
+
+  defp queue_sizes(settings) do
+    settings = if Keyword.keyword?(settings) and settings != [], do: [settings], else: settings
+
+    ensure(
+      proper_list?(settings) and settings != [] and Enum.all?(settings, &Keyword.keyword?/1),
+      "queue_sizes must be [queues: [queue], oban: name] or a list of such lists"
+    )
+
+    Enum.map(settings, &queue_size/1)
+  end
+
+  defp queue_size(options) do
+    check_known(options, [:queues, :oban, :run], "queue_sizes: unknown option")
+    queues = Keyword.get(options, :queues)
+
+    ensure(
+      proper_list?(queues) and queues != [] and Enum.all?(queues, &queue?/1),
+      "queue_sizes: queues must be a list of queue names, and at least one"
+    )
+
+    %{
+      oban: Keyword.get(options, :oban, Oban),
+      queues: queues |> Enum.map(&to_string/1) |> Enum.uniq(),
+      run: Keyword.get_lazy(options, :run, fn -> mix_env() != :test end)
+    }
+  end
+
+  defp queue?(queue) when is_binary(queue), do: String.valid?(queue)
+  defp queue?(queue), do: is_atom(queue) and queue != nil
 
   defp shared(nil, _instance), do: nil
 

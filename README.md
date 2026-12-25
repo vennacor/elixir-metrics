@@ -244,6 +244,81 @@ other paths, give them in full:
 The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
 websocket is not, and neither are channels.
 
+## Oban jobs
+
+`jobs: true` measures the jobs of [Oban](https://github.com/oban-bg/oban):
+
+```elixir
+{VennacorMetrics, namespace: "mailer", jobs: true}
+```
+
+This exports two histograms:
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `mailer_queue_job_duration_seconds` | `connection`, `queue`, `job_class`, `status` | How long each attempt took |
+| `mailer_queue_job_wait_seconds` | `connection`, `queue`, `job_class` | How long the job was due before its first attempt |
+
+`connection` is `oban`, or the name of the instance if you gave it another one, such as `MyApp.Oban`.
+`job_class` is the worker. `status` is one of these:
+
+| Status | The attempt |
+| --- | --- |
+| `processed` | succeeded |
+| `released` | failed and will be tried again, or was snoozed |
+| `failed` | failed for the last time, or the job was discarded or cancelled |
+
+The wait of a delayed job starts when its delay ends. Later attempts, also those after a snooze, have
+no wait.
+
+Oban sends no event for a job whose node crashed or was stopped before the job ended. That attempt is
+not recorded. If Oban runs the job again, the new attempt is.
+
+### Queue sizes
+
+`queue_sizes` measures how many jobs are in the queues that you name. It works with and without `jobs`,
+and needs PostgreSQL:
+
+```elixir
+{VennacorMetrics, namespace: "mailer", queue_sizes: [queues: [:mail, :reports]]}
+```
+
+| Metric | Labels | Value |
+| --- | --- | --- |
+| `mailer_queue_size` | `connection`, `queue`, `state` | The number of jobs |
+| `mailer_queue_oldest_pending_job_age_seconds` | `connection`, `queue` | How long the oldest pending job has been due, or 0 without one |
+
+| State | Oban's states |
+| --- | --- |
+| `pending` | `available` |
+| `delayed` | `scheduled`, `retryable` and `suspended` |
+| `reserved` | `executing` |
+
+One query through Oban's own repo measures them, first after one second and then every 15 seconds. While
+Oban does not run, there is no query. If a query fails, that is reported. In both cases the last values
+stay.
+
+Every node with this setting measures the same queues, so a dashboard must take the maximum over the
+nodes, not the sum:
+
+```promql
+max by (connection, queue, state) (mailer_queue_size)
+```
+
+`oban` names another instance of Oban, and a list measures several:
+
+```elixir
+{VennacorMetrics,
+ namespace: "mailer",
+ queue_sizes: [
+   [queues: [:mail]],
+   [oban: MyApp.Oban, queues: [:reports]]
+ ]}
+```
+
+Under Mix in the `test` environment the sizes are not measured, because the query would fail in Ecto's
+sandbox.
+
 ## Telemetry definitions
 
 If your app has `Telemetry.Metrics` definitions, for example from `MyAppWeb.Telemetry` in Phoenix, give

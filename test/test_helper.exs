@@ -1,4 +1,7 @@
-excluded = if System.get_env("REDIS_URL"), do: [], else: [:redis]
+excluded =
+  for {tag, variable} <- [redis: "REDIS_URL", postgres: "DATABASE_URL"],
+      !System.get_env(variable),
+      do: tag
 
 # Phoenix's own handlers fail on the made-up events of some tests, and log that.
 for %{id: {Phoenix.Logger, _} = id} <- :telemetry.list_handlers([]), do: :telemetry.detach(id)

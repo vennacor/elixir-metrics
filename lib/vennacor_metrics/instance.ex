@@ -3,6 +3,7 @@ defmodule VennacorMetrics.Instance do
   use GenServer
 
   alias VennacorMetrics.Http
+  alias VennacorMetrics.Jobs
   alias VennacorMetrics.Local
   alias VennacorMetrics.Shared.Buffer
   alias VennacorMetrics.Shared.Sender
@@ -36,6 +37,7 @@ defmodule VennacorMetrics.Instance do
         Local.register(registry, metrics, collectors)
         Telemetry.Definitions.attach(instance, config.telemetry)
         if config.http_requests, do: Http.attach(instance, config.http_requests)
+        if config.jobs, do: Jobs.attach(instance)
         {:ok, instance}
 
       name ->

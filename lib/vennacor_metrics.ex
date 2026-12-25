@@ -37,12 +37,16 @@ defmodule VennacorMetrics do
     * `:telemetry` - a list of `Telemetry.Metrics` definitions to record. The README explains them.
     * `:http_requests` - `true` measures the requests of a Phoenix app, and
       `[except: ["/health"]]` leaves out some paths.
+    * `:jobs` - `true` measures the jobs of Oban.
+    * `:queue_sizes` - `[queues: [:mail]]` measures how many jobs are in these queues of Oban,
+      and `oban: MyApp.Oban` names another instance. A list of such lists measures several.
   """
 
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Instance
   alias VennacorMetrics.Local
   alias VennacorMetrics.Metric
+  alias VennacorMetrics.QueueSizes
   alias VennacorMetrics.Report
   alias VennacorMetrics.Settings
   alias VennacorMetrics.Shared.Buffer
@@ -79,7 +83,8 @@ defmodule VennacorMetrics do
       ]
 
       sending = if config.shared && config.shared.send, do: [Buffer, Sender], else: []
-      children = for child <- [Instance | sending], do: {child, fn -> config end}
+      sizes = if Enum.any?(config.queue_sizes || [], & &1.run), do: [QueueSizes], else: []
+      children = for child <- [Instance] ++ sending ++ sizes, do: {child, fn -> config end}
 
       case Supervisor.start_link(children, supervisor) do
         {:error, {:shutdown, {:failed_to_start_child, Instance, message}}} -> {:error, message}
