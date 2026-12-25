@@ -142,7 +142,8 @@ metric without the `shared` settings.
 
 Recording never waits for Redis. It adds to totals in memory, and one process sends them every
 second. While Redis cannot be reached, or refuses the login, the totals stay in memory and are sent
-once it answers again. The start does not need Redis either.
+once it answers again. If a lookup of its host name hangs, that can be about half a minute later. The
+start does not need Redis either.
 
 Some values can still be lost:
 

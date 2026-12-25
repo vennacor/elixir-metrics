@@ -236,8 +236,27 @@ def check_shutdown(wanted):
         print(f"shutdown round {round_number} passed (the rest came {took:.2f} s after a send)")
 
 
+def check_busy_shutdown(wanted):
+    container = compose("ps", "-q", "worker")
+    job_list = [f'{{"id":{2000 + i},"fail":false}}' for i in range(500)]
+    compose("exec", "-T", "queue", "redis-cli", "rpush", "jobs", *job_list)
+    compose("kill", "-s", "SIGTERM", "worker")
+    code = wait("the busy worker to exit", 10, lambda: (s := state(container))[0] == "exited" and s[1])
+    if code != "0":
+        fail(f"the busy worker exited with code {code}")
+    left = int(compose("exec", "-T", "queue", "redis-cli", "--raw", "llen", "jobs"))
+    if not 0 < left < 500:
+        fail(f"could not stop a busy worker: {left} of 500 jobs are left")
+    wanted["done"] += 500 - left
+    wanted["shop_job_seconds_count"] += 500 - left
+    expect(totals(shared()), wanted)
+    print(f"busy shutdown passed ({500 - left} jobs taken and counted, {left} left in the queue)")
+
+
 wait("Django", 20, lambda: scrape(WEB))
 check_counts()
 print("counts passed")
-check_shutdown(check_outage())
+totals_so_far = check_outage()
+check_shutdown(totals_so_far)
+check_busy_shutdown(totals_so_far)
 print("demo passed")

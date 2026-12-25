@@ -58,7 +58,7 @@ python3 demo/check.py
 docker compose -f demo/docker-compose.yml down -v
 ```
 
-The check takes about half a minute and tests three things:
+The check takes about half a minute and tests four things:
 
 - Orders placed in Django show up as `queued`, and as `done` or `failed` from the worker.
 - It stops `redis` for ten seconds and puts 50 jobs straight into `queue`. The worker finishes them
@@ -66,6 +66,8 @@ The check takes about half a minute and tests three things:
   those 50.
 - Three times it ends the worker with SIGTERM right after some jobs. The worker sends what it has not
   sent yet before it exits with code 0, so no count is lost.
+- It ends the worker once more while hundreds of jobs are waiting. The worker finishes the job it is
+  doing, and every job it took from the queue is counted.
 
 The check stops `redis` when the worker has nothing left to send. A connection that breaks during a
 send can lose that group of counts, and the library's own tests cover that.
