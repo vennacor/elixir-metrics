@@ -3,6 +3,8 @@ defmodule VennacorMetrics.Instance do
   use GenServer
 
   alias VennacorMetrics.Local
+  alias VennacorMetrics.Shared.Buffer
+  alias VennacorMetrics.Shared.Sender
 
   @spec config(atom()) :: map() | nil
   def config(instance), do: :persistent_term.get({__MODULE__, instance}, nil)
@@ -14,10 +16,15 @@ defmodule VennacorMetrics.Instance do
   def init(config) do
     %{instance: instance, registry: registry} = config = config.()
     Process.flag(:trap_exit, true)
-    stop_previous(config(instance))
+    if previous = config(instance), do: stop(previous.owner)
+
+    for name <- [Sender.name(instance), Buffer.name(instance), Module.concat(instance, Redis)],
+        process = Process.whereis(name),
+        do: stop(process)
+
     cleanup(instance)
 
-    metrics = Map.values(config.metrics)
+    metrics = local_metrics(config)
     collectors = if config.vm_metrics, do: Local.missing_vm_collectors(registry), else: []
 
     case Local.taken_name(registry, collectors, Enum.map(metrics, & &1.full_name)) do
@@ -39,11 +46,9 @@ defmodule VennacorMetrics.Instance do
   end
 
   # After its supervisor was killed, a process can still be busy ending.
-  defp stop_previous(nil), do: :ok
-
-  defp stop_previous(%{owner: owner}) do
-    monitor = Process.monitor(owner)
-    Process.exit(owner, :kill)
+  defp stop(process) do
+    monitor = Process.monitor(process)
+    Process.exit(process, :kill)
 
     receive do
       {:DOWN, ^monitor, _, _, _} -> :ok
@@ -52,10 +57,13 @@ defmodule VennacorMetrics.Instance do
 
   defp cleanup(instance) do
     if config = config(instance) do
-      Local.deregister(config.registry, Map.values(config.metrics), config.collectors)
+      Local.deregister(config.registry, local_metrics(config), config.collectors)
       :persistent_term.erase({__MODULE__, instance})
     end
 
     :ok
   end
+
+  defp local_metrics(config),
+    do: for({_, %{shared: false} = metric} <- config.metrics, do: metric)
 end

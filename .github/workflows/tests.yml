@@ -37,3 +37,29 @@ jobs:
       - run: mix test --warnings-as-errors
       - run: mix hex.build
         if: matrix.newest
+
+  redis:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['redis:6-alpine', 'redis:7-alpine', 'redis:8-alpine', 'valkey/valkey:8-alpine']
+        version:
+          - {elixir: '1.17', otp: '26'}
+          - {elixir: '1.20', otp: '29'}
+    name: ${{ matrix.image }}, Elixir ${{ matrix.version.elixir }}
+    services:
+      redis:
+        image: ${{ matrix.image }}
+        ports: ['6379:6379']
+    env:
+      MIX_ENV: test
+      REDIS_URL: redis://127.0.0.1:6379
+    steps:
+      - uses: actions/checkout@v7
+      - uses: erlef/setup-beam@v1
+        with:
+          elixir-version: ${{ matrix.version.elixir }}
+          otp-version: ${{ matrix.version.otp }}
+      - run: mix deps.get
+      - run: mix test --warnings-as-errors

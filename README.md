@@ -80,6 +80,127 @@ example, stops the start.
 The start also fails for any other setting or definition that cannot work, such as an invalid name
 or two definitions of one name that differ.
 
+## Shared metrics
+
+Shared counters and histograms add up in Redis or Valkey, together with those of other processes and
+of apps that use another library of the standard. Mark them with `shared: true`, and give the shared
+settings:
+
+```elixir
+{VennacorMetrics,
+ namespace: "mailer",
+ shared: [
+   url: "redis://127.0.0.1:6379/0",
+   prefix: "metrics:",
+   namespace: "shop",
+   default_labels: [environment: "production"],
+   max_series: 1000
+ ],
+ metrics: [
+   counter(:orders_total, "Orders", labels: [:status], shared: true),
+   histogram(:order_seconds, "Time to order", labels: [:status], buckets: [0.1, 1], shared: true)
+ ]}
+```
+
+Record them like local ones:
+
+```elixir
+VennacorMetrics.inc(:orders_total, status: "paid")
+VennacorMetrics.observe(:order_seconds, 0.2, status: "paid")
+```
+
+`VennacorMetrics.Plug` and `render/0` do not contain shared metrics. The Django, PHP or Laravel app
+that uses the same Redis serves them.
+
+It needs Redis 6 or newer, or Valkey. In the address, write special characters in the user name or
+password as in any URL, such as `%40` for `@`.
+
+`shared` needs its own `namespace`, which may be empty, and its own `default_labels`. Those outside
+it are only for local metrics. To add up with another app, these must be the same in both:
+
+- the Redis server and database number
+- the prefix and the namespace
+- the metric's name, type and label names, with the labels in the same order
+- the names of the default labels, in the same order
+- the buckets of a histogram
+- the series limit: `max_series`, or `max_series_for: [orders_total: 5000]` for one metric
+
+If the label names or the buckets differ from the stored ones, that is reported and the values are
+dropped. Other differences are not noticed: the apps then do not add up, or use different limits.
+
+An empty or missing `prefix` means `metrics:`. In the other libraries an empty prefix can mean the
+same as `metrics`, without the colon. Set `prefix: "metrics"` to add up with such an app.
+
+A metric has at most 1000 series unless you set another limit, and 0 means no limit. Values for new
+series over it are reported and dropped. The limit counts the series of all apps in the store, also
+very old ones. Those go only when the app that serves the store prunes them.
+
+A local and a shared metric cannot have the same name. That stops the start, and so does a shared
+metric without the `shared` settings.
+
+### When Redis is down
+
+Recording never waits for Redis. It adds to totals in memory, and one process sends them every
+second. While Redis cannot be reached, or refuses the login, the totals stay in memory and are sent
+once it answers again. The start does not need Redis either.
+
+Some values can still be lost:
+
+- If the connection breaks while a group of up to 200 series is being sent, or the answer takes
+  longer than a second, that group may have arrived. It is dropped and not sent again, so an outage
+  can make the totals too low, never too high.
+- Values that Redis refuses are dropped, for example when it is out of memory. So are all values if
+  the store has a layout version that this library does not support.
+- What is still in memory when the app ends is lost.
+- If one of the library's own processes crashes, what it held is lost. It starts again by itself.
+
+The series limit also limits what is kept in memory during an outage: new series over it are
+dropped. With a limit of 0 nothing limits it.
+
+Reports say whether values were kept or dropped. They are `Logger` errors, each message at most once
+an hour. They never contain the address, user name or password. The one exception to this in the log
+comes from Redix, the Redis client: if a server sends a corrupt reply, Redix may log its host and
+port, but never the password.
+
+### Redis permissions
+
+A Redis user with restricted commands needs these, on keys that start with the prefix in braces,
+such as `{metrics:}*`:
+
+- `AUTH`, `SELECT` for a database other than 0, `SCRIPT LOAD` and `EVALSHA`
+- `GET`, `SETNX` and `TYPE`
+- `HGET`, `HSET`, `HSETNX`, `HDEL`, `HINCRBY` and `HINCRBYFLOAT`
+- `SADD`
+- `ZADD`, `ZCARD` and `ZSCORE`
+
+A user who lacks some of them can leave a series partly stored.
+
+### Shutdown
+
+When your app stops, the library sends what was recorded so far, waits for that at most about one
+second, and ends the connection. If Redis is slow or silent, the rest is dropped and reported.
+
+It stops after everything that comes later in the supervision tree. So start it first, and the
+values that other processes record while they stop are sent too. `System.stop/0` and a `SIGTERM` stop
+the app this way. `System.halt/1` and a killed VM do not, so what is in memory is lost.
+
+`VennacorMetrics.flush/0` also sends what was recorded so far and waits at most one second. Use it at
+the end of a script, for example. If Redis is slow, it can return before the values are sent.
+
+### In tests nothing is sent
+
+Under Mix in the `test` environment, shared metrics are checked as usual but never sent. A
+[fake](#testing) catches them like local ones. `send: true` in the `shared` settings sends them in
+tests too, and `send: false` turns sending off anywhere.
+
+### Not supported
+
+- shared gauges
+- Redis Cluster and Sentinel
+- encrypted connections (`rediss://`), which stop the start
+- a host name that has only an IPv6 address; an IPv6 address itself, as in `redis://[::1]`, works
+- reading, serving, pruning or wiping the shared totals
+
 ## Serving the metrics
 
 `VennacorMetrics.Plug` serves the metrics on one path. In Phoenix, put it in the endpoint, above the

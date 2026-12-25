@@ -92,4 +92,34 @@ defmodule VennacorMetrics.TextTest do
       assert Text.from(value) == :error
     end
   end
+
+  test "writes numbers with the fewest digits" do
+    for {number, text} <- [
+          {0, "0"},
+          {1, "1"},
+          {-0.25, "-0.25"},
+          {123.456, "123.456"},
+          {1200, "1200"},
+          {10_000_000_000_000_000_905_969_664, "1.0e+25"},
+          {1.25e-5, "1.25e-5"}
+        ] do
+      assert Text.number(number) == text
+    end
+  end
+
+  test "writes JSON as the standard says" do
+    for {text, json} <- [
+          {"", ~S("")},
+          {"a/b\"\\", ~S("a\/b\"\\")},
+          {"\b\t\n\f\r", ~S("\b\t\n\f\r")},
+          {"\0\x1F\x7F", ~s("\\u0000\\u001f\x7F")},
+          {"é日😀", ~S("\u00e9\u65e5\ud83d\ude00")},
+          {"<>&'", ~S("<>&'")}
+        ] do
+      assert Text.json(text) == json
+    end
+
+    assert Text.json([]) == "[]"
+    assert Text.json(["ab", "c"]) == ~S(["ab","c"])
+  end
 end

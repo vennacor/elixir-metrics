@@ -3,6 +3,7 @@ defmodule VennacorMetrics.Settings do
 
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Metric
+  alias VennacorMetrics.Shared
   alias VennacorMetrics.Text
 
   @settings [
@@ -12,9 +13,11 @@ defmodule VennacorMetrics.Settings do
     :default_buckets,
     :mistakes,
     :vm_metrics,
-    :registry
+    :registry,
+    :shared
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
+  @largest 1.7976931348623157e308
   @ascending "buckets must be finite and ascending, and at least one"
 
   @spec check(term(), atom()) :: {:ok, map()} | {:error, String.t()}
@@ -37,26 +40,31 @@ defmodule VennacorMetrics.Settings do
     vm_metrics = Keyword.get(options, :vm_metrics, false)
     ensure(is_boolean(vm_metrics), "vm_metrics must be true or false")
 
+    shared = shared(Keyword.get(options, :shared), instance)
+
     %{
       instance: instance,
       registry: registry,
       mistakes: mistakes,
       vm_metrics: vm_metrics,
-      metrics: metrics(options)
+      shared: shared,
+      metrics: metrics(options, shared)
     }
   end
 
-  defp metrics(options) do
-    namespace = Keyword.get(options, :namespace, "")
+  defp shared(nil, _instance), do: nil
 
-    ensure(
-      namespace == "" or (is_binary(namespace) and metric_name?(namespace)),
-      "invalid namespace [#{show(namespace)}]"
-    )
+  defp shared(options, instance) do
+    case Shared.settings(options) do
+      {:ok, settings} -> %{settings | name: Module.concat(instance, Redis)}
+      {:error, message} -> invalid(message)
+    end
+  end
 
+  defp metrics(options, shared) do
     defaults = %{
-      namespace: namespace,
-      labels: default_labels(Keyword.get(options, :default_labels, [])),
+      namespace: namespace(Keyword.get(options, :namespace, ""), "namespace"),
+      labels: default_labels(Keyword.get(options, :default_labels, []), "default label"),
       buckets: buckets(Keyword.get(options, :default_buckets, @buckets), "the default")
     }
 
@@ -64,7 +72,7 @@ defmodule VennacorMetrics.Settings do
     ensure(proper_list?(definitions), "metrics must be a list of definitions")
 
     Enum.reduce(definitions, %{}, fn definition, metrics ->
-      metric = metric(definition, defaults)
+      metric = metric(definition, defaults, shared)
       first = Map.get(metrics, metric.name, metric)
 
       ensure(
@@ -75,26 +83,34 @@ defmodule VennacorMetrics.Settings do
       Map.put(metrics, metric.name, first)
     end)
     |> check_series()
-    |> check_shared()
+    |> check_shared(shared)
   end
 
   defp check_series(metrics) do
-    for {name, %{kind: :histogram}} <- metrics,
+    for {name, %{kind: :histogram, shared: shared}} <- metrics,
         series <- ["#{name}_bucket", "#{name}_count", "#{name}_sum"],
-        is_map_key(metrics, series),
+        match?(%{^series => %{shared: ^shared}}, metrics),
         do: invalid("metric [#{series}] has the name of a series of histogram [#{name}]")
 
     metrics
   end
 
-  defp check_shared(metrics) do
+  defp check_shared(metrics, nil) do
     for {name, %{shared: true}} <- metrics,
         do: invalid("metric [#{name}] is shared, but there are no shared settings")
 
     metrics
   end
 
-  defp metric(%Definition{kind: kind, options: options} = definition, defaults) do
+  defp check_shared(metrics, shared) do
+    for {name, _} <- shared.max_series_for,
+        not match?(%{^name => %{shared: true}}, metrics),
+        do: invalid("max_series_for [#{name}]: not a shared metric")
+
+    metrics
+  end
+
+  defp metric(%Definition{kind: kind, options: options} = definition, defaults, settings) do
     ensure(name?(definition.name), "invalid metric name [#{show(definition.name)}]")
     name = to_string(definition.name)
     ensure(metric_name?(name), "invalid metric name [#{show(name)}]")
@@ -106,6 +122,11 @@ defmodule VennacorMetrics.Settings do
     ensure(is_boolean(shared), "metric [#{name}]: shared must be true or false")
     ensure(not (shared and kind == :gauge), "gauge [#{name}] cannot be shared")
 
+    defaults =
+      if shared and settings != nil,
+        do: %{defaults | namespace: settings.namespace, labels: settings.default_labels},
+        else: defaults
+
     full_name =
       if defaults.namespace == "", do: name, else: "#{defaults.namespace}_#{name}"
 
@@ -113,7 +134,7 @@ defmodule VennacorMetrics.Settings do
       kind: kind,
       name: name,
       full_name: full_name,
-      help: help(definition.help, name, full_name),
+      help: help(definition.help, name, full_name, shared),
       labels: labels(Keyword.get(options, :labels, []), kind, name, defaults.labels),
       default_labels: defaults.labels,
       buckets: metric_buckets(kind, name, options, defaults.buckets),
@@ -121,16 +142,16 @@ defmodule VennacorMetrics.Settings do
     }
   end
 
-  defp metric(_other, _defaults), do: invalid("metrics can only hold definitions")
+  defp metric(_other, _defaults, _settings), do: invalid("metrics can only hold definitions")
 
-  defp help("", _name, full_name), do: full_name
+  defp help("", _name, full_name, _shared), do: full_name
 
-  defp help(help, name, _full_name) do
+  defp help(help, name, _full_name, shared) do
     ensure(is_binary(help) and String.valid?(help), "metric [#{name}]: help must be text")
 
     # `prometheus` checks the bytes of a help text as if each were a character.
     ensure(
-      help |> :binary.bin_to_list() |> :io_lib.printable_unicode_list(),
+      shared or help |> :binary.bin_to_list() |> :io_lib.printable_unicode_list(),
       "metric [#{name}]: help has a character that prometheus cannot export"
     )
 
@@ -167,19 +188,30 @@ defmodule VennacorMetrics.Settings do
     labels
   end
 
-  defp default_labels(labels) do
-    ensure(Keyword.keyword?(labels), "default labels must be a keyword list")
+  @spec namespace(term(), String.t()) :: String.t()
+  def namespace(namespace, what) do
+    ensure(
+      namespace == "" or (is_binary(namespace) and metric_name?(namespace)),
+      "invalid #{what} [#{show(namespace)}]"
+    )
+
+    namespace
+  end
+
+  @spec default_labels(term(), String.t()) :: [{String.t(), String.t()}]
+  def default_labels(labels, what) do
+    ensure(Keyword.keyword?(labels), "#{what}s must be a keyword list")
     names = Keyword.keys(labels)
 
-    for name <- names -- Enum.uniq(names), do: invalid("default label [#{name}] is set twice")
+    for name <- names -- Enum.uniq(names), do: invalid("#{what} [#{name}] is set twice")
 
     for {name, value} <- labels do
       name = to_string(name)
-      ensure(label_name?(name), "invalid default label name [#{show(name)}]")
+      ensure(label_name?(name), "invalid #{what} name [#{show(name)}]")
 
       case Text.from(value) do
         {:ok, text} -> {name, text}
-        :error -> invalid("default label [#{name}] cannot be turned into text")
+        :error -> invalid("#{what} [#{name}] cannot be turned into text")
       end
     end
   end
@@ -198,7 +230,7 @@ defmodule VennacorMetrics.Settings do
 
   defp buckets(buckets, whose) do
     ensure(
-      proper_list?(buckets) and buckets != [] and Enum.all?(buckets, &is_number/1) and
+      proper_list?(buckets) and buckets != [] and Enum.all?(buckets, &finite?/1) and
         ascending?(buckets),
       "#{whose} #{@ascending}"
     )
@@ -208,16 +240,22 @@ defmodule VennacorMetrics.Settings do
     end)
   end
 
-  defp ascending?([first, second | rest]), do: first < second and ascending?([second | rest])
+  defp ascending?([first, second | rest]),
+    do: first / 1 < second / 1 and ascending?([second | rest])
+
   defp ascending?(_), do: true
 
-  defp default_mistakes do
+  defp default_mistakes, do: if(mix_env() in [:dev, :test], do: :raise, else: :report)
+
+  @spec mix_env() :: atom()
+  def mix_env do
     # A release has no Mix, so the compiler must not see the call.
-    if apply(Mix, :env, []) in [:dev, :test], do: :raise, else: :report
+    apply(Mix, :env, [])
   catch
-    _, _ -> :report
+    _, _ -> nil
   end
 
+  defp finite?(value), do: is_number(value) and value >= -@largest and value <= @largest
   defp proper_list?(value), do: is_list(value) and not List.improper?(value)
   defp name?(value), do: is_atom(value) or is_binary(value)
   defp metric_name?(name), do: name =~ ~r/\A[a-zA-Z_:][a-zA-Z0-9_:]*\z/
@@ -227,13 +265,15 @@ defmodule VennacorMetrics.Settings do
   defp show(value) when is_atom(value), do: Atom.to_string(value)
   defp show(_value), do: "not text"
 
-  defp check_known(options, known, message) do
+  @spec check_known(keyword(), [atom()], String.t()) :: term()
+  def check_known(options, known, message) do
     for {option, _} <- options, option not in known, do: invalid("#{message} [#{option}]")
   end
 
-  defp ensure(true, _message), do: :ok
-  defp ensure(false, message), do: invalid(message)
+  @spec ensure(boolean(), String.t()) :: :ok
+  def ensure(true, _message), do: :ok
+  def ensure(false, message), do: invalid(message)
 
   @spec invalid(String.t()) :: no_return()
-  defp invalid(message), do: throw({:invalid, message})
+  def invalid(message), do: throw({:invalid, message})
 end
