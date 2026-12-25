@@ -33,6 +33,7 @@ defmodule VennacorMetrics do
     * `:registry` - the name of an existing `prometheus` registry to use.
   """
 
+  alias VennacorMetrics.Fake
   alias VennacorMetrics.Instance
   alias VennacorMetrics.Local
   alias VennacorMetrics.Metric
@@ -158,31 +159,46 @@ defmodule VennacorMetrics do
   end
 
   @doc false
-  @spec record(atom(), atom(), term(), term(), term(), :raise | :report | nil) :: :ok
+  @spec record(atom(), atom(), term(), term(), term(), :report | nil) :: :ok
   def record(instance, operation, name, value, labels, mistakes \\ nil) do
     case Instance.config(instance) do
       nil ->
         not_running()
 
       config ->
-        mistakes = mistakes || config.mistakes
-
         case find(config, name) do
           {:ok, metric} -> record_metric(config, metric, operation, value, labels, mistakes)
-          {:error, message} -> Report.mistake(%{mistakes: mistakes}, message)
+          {:error, message} -> mistake(config, message, mistakes)
         end
     end
   end
 
   @doc false
-  @spec record_metric(map(), Metric.t(), atom(), term(), term(), :raise | :report) :: :ok
+  @spec record_metric(map(), Metric.t(), atom(), term(), term(), :report | nil) :: :ok
   def record_metric(config, metric, operation, value, labels, mistakes) do
     with {:ok, label_values} <- Metric.check(metric, operation, value, labels),
-         :ok <- Local.record(config.registry, metric, operation, value, label_values) do
+         :ok <- keep(config, metric, operation, value, label_values) do
       :ok
     else
-      {:error, message} -> Report.mistake(%{mistakes: mistakes}, message)
+      {:error, message} -> mistake(config, message, mistakes)
       :error -> not_running()
+    end
+  end
+
+  @doc false
+  @spec mistake(map(), String.t(), :report | nil) :: :ok
+  def mistake(config, message, mistakes) do
+    case {Fake.find(config.instance), mistakes} do
+      {nil, _} -> Report.mistake(%{mistakes: mistakes || config.mistakes}, message)
+      {_fake, nil} -> Report.mistake(%{mistakes: :raise}, message)
+      {fake, :report} -> Fake.add_mistake(fake, message)
+    end
+  end
+
+  defp keep(config, metric, operation, value, label_values) do
+    case Fake.find(config.instance) do
+      nil -> Local.record(config.registry, metric, operation, value, label_values)
+      fake -> Fake.record(fake, operation, metric, value, label_values)
     end
   end
 

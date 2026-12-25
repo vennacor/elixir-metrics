@@ -31,7 +31,7 @@ defmodule VennacorMetrics.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib mix.exs .formatter.exs LICENSE)
+      files: ~w(lib mix.exs .formatter.exs README.md CHANGELOG.md LICENSE)
     ]
   end
 end

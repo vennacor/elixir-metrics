@@ -1,0 +1,52 @@
+defmodule VennacorMetrics.ReadmeTest do
+  use ExUnit.Case
+
+  @readme File.read!(Path.expand("../README.md", __DIR__))
+
+  defp blocks(text) do
+    for [_, code] <- Regex.scan(~r/^```elixir\n(.*?)^```$/ms, text), do: code
+  end
+
+  defp samples do
+    VennacorMetrics.render()
+    |> String.split("\n", trim: true)
+    |> Enum.reject(&String.starts_with?(&1, "#"))
+    |> Enum.sort()
+  end
+
+  test "the first example gives the text it promises" do
+    [_, section] = String.split(@readme, "\n## Local metrics\n")
+    [section | _] = String.split(section, "\n## ")
+    [metrics, children, recording | _] = blocks(section)
+
+    Code.eval_string(metrics)
+    {_, bindings} = Code.eval_string(children)
+    [library | _] = bindings[:children]
+    start_supervised!(library)
+    Code.eval_string(recording)
+
+    assert [promised] = Regex.run(~r/mailer_jobs_total\{.*?\} \d+/, section)
+    assert promised in samples()
+
+    assert samples() == [
+             ~s(mailer_jobs_total{queue="mail",environment="production"} 3),
+             ~s(mailer_open_connections{environment="production"} 3),
+             ~s(mailer_send_seconds_bucket{provider="ses",environment="production",le="+Inf"} 1),
+             ~s(mailer_send_seconds_bucket{provider="ses",environment="production",le="0.1"} 0),
+             ~s(mailer_send_seconds_bucket{provider="ses",environment="production",le="0.5"} 1),
+             ~s(mailer_send_seconds_bucket{provider="ses",environment="production",le="1"} 1),
+             ~s(mailer_send_seconds_count{provider="ses",environment="production"} 1),
+             ~s(mailer_send_seconds_sum{provider="ses",environment="production"} 0.2)
+           ]
+  end
+
+  test "the Erlang VM metric it names exists" do
+    assert [name] = Regex.run(~r/erlang_vm_\w+/, @readme)
+    start_supervised!({VennacorMetrics, metrics: [], vm_metrics: true})
+    assert VennacorMetrics.render() =~ "\n#{name} "
+  end
+
+  test "every example is valid Elixir" do
+    for code <- blocks(@readme), do: assert(Code.string_to_quoted!(code))
+  end
+end
