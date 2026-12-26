@@ -102,13 +102,6 @@ defmodule VennacorMetrics.SharedTest do
     ""
   end
 
-  defp closed_port do
-    {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
-    {:ok, port} = :inet.port(listener)
-    :gen_tcp.close(listener)
-    %{url: "redis://user:secret@127.0.0.1:#{port}"}
-  end
-
   describe "with Redis" do
     @describetag :redis
 
@@ -840,7 +833,7 @@ defmodule VennacorMetrics.SharedTest do
   describe "with a Redis that never answers" do
     test "recording, flush and stop do not wait, the failure is logged once, and nothing is left" do
       for {server, logged} <- [
-            {closed_port(), [yet("connection refused"), @stopped]},
+            {Stub.closed(), [yet("connection refused"), @stopped]},
             {silent_from(0), [yet(@late), @stopped]},
             {silent_from(1), [yet(@late), @stopped]},
             {silent_from(2), [dropped(@late), yet(@late), @stopped]}
@@ -884,7 +877,7 @@ defmodule VennacorMetrics.SharedTest do
     hang_up = Stub.start(fn _, i, _ -> if i == 2, do: :hang_up, else: accept(i) end)
 
     for {server, message} <- [
-          {closed_port(), "could not store shared metrics before the stop: connection refused"},
+          {Stub.closed(), "could not store shared metrics before the stop: connection refused"},
           {hang_up, dropped(@failed)}
         ] do
       instance = start(server)
@@ -897,7 +890,7 @@ defmodule VennacorMetrics.SharedTest do
   end
 
   test "a sender that crashes says that values are kept" do
-    instance = start(closed_port())
+    instance = start(Stub.closed())
 
     logged =
       logged(fn ->

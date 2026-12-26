@@ -18,17 +18,10 @@ defmodule VennacorMetrics.ConnectionLogTest do
   @failed "the connection to Redis failed"
 
   test "a Redis that is down or refuses is named by its problem alone, and logs nothing" do
-    closed = fn ->
-      {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
-      {:ok, port} = :inet.port(listener)
-      :gen_tcp.close(listener)
-      "redis://user:secret@127.0.0.1:#{port}"
-    end
-
     unknown = "redis://user:secret@#{String.duplicate("a", 64)}.invalid"
 
     cases = [
-      {closed.(), "connection refused"},
+      {Stub.closed().url, "connection refused"},
       {unknown, "the Redis host was not found"},
       {refusing("AUTH", "-ERR login failed for user user with secret\r\n"), @login},
       {refusing("AUTH", "-ERR unknown command `AUTH`, with args: `user` `secret`\r\n"), @login},

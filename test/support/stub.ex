@@ -27,6 +27,15 @@ defmodule VennacorMetrics.Stub do
     }
   end
 
+  @doc "An address that refuses connections. Its port stays taken, so no other server gets it."
+  def closed do
+    {:ok, socket} = :socket.open(:inet, :stream)
+    :ok = :socket.bind(socket, %{family: :inet, addr: {127, 0, 0, 1}, port: 0})
+    {:ok, %{port: port}} = :socket.sockname(socket)
+    on_exit(fn -> :socket.close(socket) end)
+    %{url: "redis://user:secret@127.0.0.1:#{port}"}
+  end
+
   @doc "The names of the commands of each connection."
   def commands(stub) do
     stub.commands
