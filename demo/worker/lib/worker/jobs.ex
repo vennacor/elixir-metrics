@@ -33,7 +33,7 @@ defmodule Worker.Jobs do
 
   def handle_job(%{"id" => id, "fail" => fail}) do
     VennacorMetrics.time(:job_seconds, [queue: "mail"], fn ->
-      VennacorMetrics.set(:worker_busy, 1)
+      VennacorMetrics.inc(:worker_busy)
       VennacorMetrics.time(:worker_mail_seconds, [provider: "ses"], fn -> Process.sleep(5) end)
       if fail, do: Logger.error("could not send the mail of order #{id}")
 
@@ -42,7 +42,7 @@ defmodule Worker.Jobs do
         result: if(fail, do: "failed", else: "done")
       )
 
-      VennacorMetrics.set(:worker_busy, 0)
+      VennacorMetrics.dec(:worker_busy)
     end)
   end
 

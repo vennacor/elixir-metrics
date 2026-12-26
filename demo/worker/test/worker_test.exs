@@ -19,7 +19,7 @@ defmodule WorkerTest do
       assert_incremented(:jobs_total, by: 1, labels: [queue: "mail", result: unquote(result)])
       assert_observed(:job_seconds, times: 1, labels: [queue: "mail"])
       assert_observed(:worker_mail_seconds, times: 1, labels: [provider: "ses"])
-      assert_set(:worker_busy, 0)
+      assert_incremented(:worker_busy, by: 1)
     end
   end
 end

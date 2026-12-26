@@ -14,7 +14,7 @@ defmodule VennacorMetrics.TelemetryTest do
   @fixtures Path.join(__DIR__, "fixtures")
 
   defp start(definitions, options \\ []),
-    do: Instances.start([telemetry: definitions, mistakes: :raise] ++ options)
+    do: Instances.start([telemetry: definitions] ++ Keyword.put_new(options, :mistakes, :raise))
 
   defp send_event(measurements, metadata \\ %{}),
     do: :telemetry.execute([:shop, :order], measurements, metadata)

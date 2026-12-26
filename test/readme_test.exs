@@ -46,7 +46,7 @@ defmodule VennacorMetrics.ReadmeTest do
 
   test "the shared example starts, and its metrics are not served" do
     [library, recording] = blocks(section("Shared metrics"))
-    {library, _} = Code.eval_string("import VennacorMetrics.Definition\n" <> library)
+    {library, _} = Code.eval_string(library)
     start_supervised!(library)
     assert {:ok, _} = Code.eval_string(recording)
     assert samples() == []

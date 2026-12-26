@@ -88,6 +88,8 @@ of apps that use another library of the standard. Mark them with `shared: true`,
 settings:
 
 ```elixir
+import VennacorMetrics.Definition
+
 {VennacorMetrics,
  namespace: "mailer",
  shared: [
@@ -233,7 +235,13 @@ plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 
 Each answered request that reaches this line is recorded once, also when the app raises, throws or
 exits. The time runs from this line until the answer starts, so a long download counts only until its
-first byte. If your error page itself fails, `status` is the one that the page was for.
+first byte. If your error page itself fails, `status` is the one that the page was for. If `send_file`
+cannot read its file, `status` is the one that the answer was meant to have, although the client gets
+500.
+
+If a request passes this line twice, as with a second endpoint or a forwarded pipeline that has the
+line too, it is recorded once. Its time and `route` then start at the second line, so `route` lacks
+the prefix of the forward.
 
 With `debug_errors: true`, which Phoenix sets in `dev`, missing pages, throws, exits and
 unreadable bodies are not recorded, because Phoenix then sends no event for them. With any setting,
@@ -279,6 +287,9 @@ no wait.
 
 Oban sends no event for a job whose node crashed or was stopped before the job ended. That attempt is
 not recorded. If Oban runs the job again, the new attempt is.
+
+If the process of a job is killed in the moment after the job ended, Oban sends a second event for the
+same attempt, and it is recorded twice.
 
 ### Queue sizes
 
@@ -337,7 +348,7 @@ import Telemetry.Metrics
 {VennacorMetrics,
  namespace: "mailer",
  telemetry: [
-   counter("phoenix.endpoint.stop.duration", tags: [:method], tag_values: &%{method: &1.conn.method}),
+   counter("phoenix.endpoint.stop.duration", tags: [:status], tag_values: &%{status: &1.conn.status}),
    distribution("mailer.repo.query.queue_time",
      unit: {:native, :second},
      reporter_options: [buckets: [0.01, 0.1, 1]]
@@ -403,8 +414,8 @@ Recording while the library is not running does nothing. It is always reported a
 ## Erlang VM metrics
 
 `vm_metrics: true` adds the memory, process and scheduler metrics of `prometheus`, such as
-`erlang_vm_processes`. Their names do not get your namespace. The metrics of the memory
-allocators are left out, because they are about 300 KB in each scrape.
+`erlang_vm_processes`. They do not get your namespace or your default labels. The metrics of the
+memory allocators are left out, because they are about 300 KB in each scrape.
 
 ```elixir
 {VennacorMetrics, namespace: "mailer", vm_metrics: true, metrics: Mailer.Metrics.all()}
@@ -462,7 +473,8 @@ about a metric or label that does not exist fails.
 
 The fake catches the test process, its tasks, and processes such as a `GenServer` that it starts, also
 with `start_supervised`. So tests with a fake can run at the same time. It does not catch a process
-that your app started, or one made with a bare `spawn`. For those, use `fake(global: true)`, which
+that your app started, one made with a bare `spawn`, or one that a task of your app's own
+`Task.Supervisor` starts. For those, use `fake(global: true)`, which
 catches every process that has no fake of its own. Only one global fake can be active, so such a test
 cannot be `async`.
 

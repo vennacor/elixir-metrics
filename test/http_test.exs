@@ -22,6 +22,8 @@ defmodule VennacorMetrics.HttpTest do
     {"a missing page", {"GET", "/nope"}, {"GET", "unmatched", 404}},
     {"a raise", {"GET", "/error"}, {"GET", "/error", 500}},
     {"a Plug.BadRequestError", {"GET", "/bad-request"}, {"GET", "/bad-request", 400}},
+    {"a raise before the router with a named status", {"GET", "/forbidden"},
+     {"GET", "unmatched", 403}},
     {"a throw", {"GET", "/throw"}, {"GET", "/throw", 500}},
     {"an exit", {"GET", "/exit"}, {"GET", "/exit", 500}},
     {"unreadable JSON", {"PUT", "/users/1", @json, "{"}, {"PUT", "unmatched", 400}},
