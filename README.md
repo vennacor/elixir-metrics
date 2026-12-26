@@ -165,8 +165,9 @@ an hour. They never contain the address, user name or password. The one exceptio
 comes from Redix, the Redis client: if a server sends a corrupt reply, Redix may log its host and
 port, but never the password.
 
-Redix also emits telemetry events of its own. They contain the commands, label values included, for any
-handler that your app attaches to them.
+Redix also emits telemetry events of its own. They contain the commands, label values included, for
+any handler that your app attaches to them. Such a handler runs while the values are being sent. If
+it is slow, `VennacorMetrics.flush/0` and a stop can end before the values are stored.
 
 ### Redis permissions
 
@@ -420,8 +421,8 @@ both. This is the default one:
 
 The start fails if the registry already has a metric with the name of one of yours, or of one that
 `vm_metrics` adds. The `_bucket`, `_count` and `_sum` series of histograms and summaries count as
-names too. Those names must also stay free later. If other code takes one while the library restarts after a crash, the restart
-fails too, and the failure reaches your app's supervisor.
+names too. Those names must also stay free later. If other code takes one while the library restarts
+after a crash, the restart fails too, and the failure reaches your app's supervisor.
 
 With `vm_metrics`, a registry that already has the Erlang VM metrics keeps its own.
 

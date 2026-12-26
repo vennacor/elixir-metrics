@@ -113,6 +113,9 @@ defmodule VennacorMetrics.Shared.Buffer do
   def handle_call(_message, _from, state), do: {:stop, @unexpected, state}
 
   @impl true
+  def handle_info(_message, state), do: {:noreply, state}
+
+  @impl true
   def terminate(reason, state) do
     {:message_queue_len, unread} = Process.info(self(), :message_queue_len)
 

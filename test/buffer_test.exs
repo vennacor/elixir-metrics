@@ -230,6 +230,23 @@ defmodule VennacorMetrics.BufferTest do
     end
   end
 
+  test "ignores ordinary messages" do
+    config = start([])
+    buffer = Process.whereis(Buffer.name(config.instance))
+    inc(config, "a")
+
+    log =
+      ExUnit.CaptureLog.capture_log(fn ->
+        for message <- [:unknown, {:EXIT, self(), :normal}, {:add, config.id, "private label"}],
+            do: send(buffer, message)
+
+        assert held(config) == {members(["a"]), 0}
+      end)
+
+    assert log == ""
+    assert Process.whereis(Buffer.name(config.instance)) == buffer
+  end
+
   test "a value that was recorded for an earlier start is reported" do
     config = start([])
     inc(config, "a")

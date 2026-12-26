@@ -154,11 +154,27 @@ defmodule VennacorMetrics.Shared.Connection do
          {:ok, replies} <- Redix.pipeline(connection, commands, timeout: left) do
       {:ok, replies}
     else
-      false -> {:unsent, elem(fail(connection, @late), 1)}
-      {:error, %{reason: reason}} -> fail(connection, problem(reason, deadline))
+      false ->
+        unsent(connection, @late)
+
+      # Redix had lost the connection before it got the commands.
+      {:error, %{reason: :closed}} ->
+        unsent(connection, problem(:closed, deadline))
+
+      {:error, %{reason: reason}} ->
+        fail(connection, problem(reason, deadline))
     end
   catch
-    :exit, reason -> fail(connection, problem(reason, deadline))
+    :exit, {:redix_exited_during_call, :noproc} ->
+      unsent(connection, problem(:noproc, deadline))
+
+    :exit, reason ->
+      fail(connection, problem(reason, deadline))
+  end
+
+  defp unsent(connection, message) do
+    close(connection)
+    {:unsent, message}
   end
 
   defp fail(connection, message) do

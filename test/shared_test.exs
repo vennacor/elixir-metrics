@@ -532,8 +532,38 @@ defmodule VennacorMetrics.SharedTest do
       assert total(redis, "jobs_total") == 2
     end
 
-    test "killing the sender or its connection loses only the group under way" do
-      for {part, message} <- [{Sender, dropped(@unexpected)}, {Redis, dropped(@failed)}] do
+    test "a connection that is lost before the group is sent loses nothing" do
+      redis = TestRedis.start()
+
+      {instance, _} =
+        start_proxy(
+          redis,
+          fn connection, index, run ->
+            if {connection, index} == {0, 1}, do: {:last, run.()}, else: run.()
+          end,
+          now: pausing()
+        )
+
+      logged =
+        logged(fn ->
+          inc(instance, "a")
+          assert_receive {:taken, sender}
+          connection = whereis(instance, Redis)
+          eventually(fn -> elem(:sys.get_state(connection), 0) == :disconnected end)
+          inc(instance, "a", 2)
+          send(sender, :go)
+          flush(instance)
+        end)
+
+      assert logged == [yet(@failed)]
+      assert total(redis, "jobs_total") == 3
+    end
+
+    test "killing the sender loses only the group under way, killing the connection nothing" do
+      for {part, message, stored} <- [
+            {Sender, dropped(@unexpected), 2},
+            {Redis, yet(@failed), 3}
+          ] do
         redis = TestRedis.start()
         instance = start(redis, now: pausing())
         supervisor = Process.whereis(instance)
@@ -553,7 +583,7 @@ defmodule VennacorMetrics.SharedTest do
           end)
 
         assert logged == [message]
-        assert total(redis, "jobs_total") == 2
+        assert total(redis, "jobs_total") == stored
         assert Process.whereis(instance) == supervisor
         assert whereis(instance, Buffer) == buffer
       end

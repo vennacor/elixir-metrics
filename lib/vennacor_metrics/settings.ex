@@ -341,14 +341,21 @@ defmodule VennacorMetrics.Settings do
 
   defp distinct_as_text?(buckets) do
     buckets
-    |> Enum.map(&Float.round(&1 / 1, 10))
+    |> Enum.map(&as_text/1)
     |> Enum.chunk_every(2, 1, :discard)
     |> Enum.all?(fn [first, second] -> first != second end)
   end
 
-  # `prometheus` puts the name in patterns for ETS, where these atoms match every registry.
-  defp registry?(name),
-    do: is_atom(name) and name != nil and not (Atom.to_string(name) =~ ~r/\A(_|\$\d+)\z/)
+  defp as_text(bucket) when is_integer(bucket), do: bucket
+
+  defp as_text(bucket),
+    do: bucket |> :erlang.float_to_binary([{:decimals, 10}, :compact]) |> String.to_float()
+
+  # `prometheus` puts the name in patterns for ETS, where some atoms match every registry.
+  defp registry?(name) do
+    is_atom(name) and name != nil and
+      :ets.test_ms({make_ref()}, [{{name}, [], [true]}]) == {:ok, false}
+  end
 
   defp default_mistakes, do: if(mix_env() in [:dev, :test], do: :raise, else: :report)
 

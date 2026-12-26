@@ -115,6 +115,12 @@ defmodule VennacorMetrics.ConnectionTest do
       seconds = metric(redis, histogram(:seconds, "", buckets: [1]))
       problem = "Redis answered: ERR increment would produce NaN or Infinity"
 
+      jobs = metric(redis, counter(:jobs_total, ""))
+      assert write!(settings(redis.url), [counted(jobs, 1.7e308)]) == [:stored]
+      stored = TestRedis.dump(redis)
+      assert write!(settings(redis.url), [counted(jobs, 1.7e308)]) == [{:failed, problem}]
+      assert TestRedis.dump(redis) == stored
+
       for sum <- [1.7e308, -1.7e308], label <- ["#{sum}"] do
         entry = observed(seconds, sum, [1, 1], [label])
         assert write!(settings(redis.url), [entry]) == [:stored]
@@ -454,6 +460,33 @@ defmodule VennacorMetrics.ConnectionTest do
     assert_receive {:EXIT, ^connection, :killed}
     assert {connection, [:stored]} = write(connection, settings, some_entries(1))
     Connection.close(connection)
+  end
+
+  test "knows that a lost connection got nothing" do
+    stub =
+      Stub.start(fn
+        _, 1, _ -> {:last, "$1\r\na\r\n"}
+        connection, index, command -> accept(connection, index, command)
+      end)
+
+    settings = settings(stub.url)
+
+    for lose <- [
+          fn connection ->
+            wait_for(fn -> elem(:sys.get_state(connection), 0) == :disconnected end)
+          end,
+          fn connection ->
+            Process.exit(connection, :kill)
+            assert_receive {:EXIT, ^connection, :killed}
+          end
+        ] do
+      assert {:ok, connection} = Connection.ready(nil, settings, deadline())
+      lose.(connection)
+      assert Connection.write(connection, some_entries(1), 1, deadline()) == {:unsent, @failed}
+      assert Process.whereis(settings.name) == nil
+    end
+
+    assert Stub.commands(stub) == ["AUTH SCRIPT", "AUTH SCRIPT"]
   end
 
   test "connects again only once" do
