@@ -1,6 +1,15 @@
 defmodule VennacorMetrics.PhoenixApp do
   @moduledoc "A Phoenix app that ends requests in every way, and tells its test when one is over."
 
+  defmodule Refused do
+    defexception [:status, message: "secret"]
+
+    defimpl Plug.Exception do
+      def status(error), do: error.status
+      def actions(_error), do: []
+    end
+  end
+
   defmodule Controller do
     use Phoenix.Controller, formats: [:json]
 
@@ -135,6 +144,10 @@ defmodule VennacorMetrics.PhoenixApp do
     defp halt_early(%{request_path: "/halted"} = conn, _options),
       do: conn |> send_resp(401, "") |> halt()
 
+    defp halt_early(%{request_path: "/forbidden"}, _options),
+      do: raise(Refused, status: :forbidden)
+
+    defp halt_early(%{request_path: "/no-status"}, _options), do: raise(Refused, status: nil)
     defp halt_early(conn, _options), do: conn
   end
 

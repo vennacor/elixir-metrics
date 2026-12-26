@@ -132,10 +132,13 @@ def check_counts():
     if types != ["# TYPE shop_jobs_total counter"]:
         fail("Django's scrape does not have exactly one TYPE line for shop_jobs_total")
 
-    own = wait("20 mails on the worker's port", 20, lambda: mails(t := scrape(WORKER)) == 20 and t)
-    for name in ("worker_busy", "erlang_vm_processes"):
-        if not re.search(rf"^{name} ", own, re.M):
-            fail(f"the worker's scrape has no {name}")
+    def idle():
+        text = scrape(WORKER)
+        return mails(text) == 20 and "\nworker_busy 0\n" in text and text
+
+    own = wait("20 mails and an idle worker on the worker's port", 20, idle)
+    if not re.search(r"^erlang_vm_processes ", own, re.M):
+        fail("the worker's scrape has no erlang_vm_processes")
     if "shop_jobs_total" in own:
         fail("the worker's scrape has the shared shop_jobs_total")
 

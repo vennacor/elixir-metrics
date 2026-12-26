@@ -46,10 +46,24 @@ defmodule VennacorMetrics.ReadmeTest do
 
   test "the shared example starts, and its metrics are not served" do
     [library, recording] = blocks(section("Shared metrics"))
-    {library, _} = Code.eval_string("import VennacorMetrics.Definition\n" <> library)
+    {library, _} = Code.eval_string(library)
     start_supervised!(library)
     assert {:ok, _} = Code.eval_string(recording)
     assert samples() == []
+  end
+
+  test "the telemetry example counts by status, whatever the method" do
+    [library | _] = blocks(section("Telemetry definitions"))
+    {library, _} = Code.eval_string(library)
+    start_supervised!(library)
+
+    for method <- ["GET", "BREW"] do
+      conn = %Plug.Conn{method: method, status: 200}
+      :telemetry.execute([:phoenix, :endpoint, :stop], %{duration: 1}, %{conn: conn})
+    end
+
+    assert Enum.filter(samples(), &String.starts_with?(&1, "phoenix_")) ==
+             [~s(phoenix_endpoint_stop_duration{status="200"} 2)]
   end
 
   test "the Erlang VM metric it names exists" do
