@@ -315,11 +315,16 @@ defmodule VennacorMetrics.BufferTest do
   end
 
   test "compares a value with the buckets as the numbers that are stored" do
-    bound = 9_007_199_254_740_992
-    config = start([], [histogram(:bytes, "", buckets: [bound, bound * 4], shared: true)])
-    add(config, "bytes", bound + 1)
-    assert [{"bytes", "[]", sum, %{0 => 1}}] = send_round(config)
-    assert sum == bound / 1
+    for {bound, value} <- [
+          {9_007_199_254_740_992, 9_007_199_254_740_993},
+          {9_007_199_254_740_995, 9_007_199_254_740_995}
+        ] do
+      config = start([], [histogram(:bytes, "", buckets: [bound, bound * 4], shared: true)])
+      add(config, "bytes", value)
+      assert [{"bytes", "[]", sum, %{0 => 1}}] = send_round(config)
+      assert sum == bound / 1
+      stop_supervised!(config.instance)
+    end
   end
 
   test "a value for a buffer that is gone is reported" do

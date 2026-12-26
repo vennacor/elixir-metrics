@@ -150,12 +150,16 @@ defmodule VennacorMetrics.Shared.Connection do
   defp pipeline(connection, commands, deadline) do
     left = left(deadline)
 
-    with true <- left > 0,
+    with {:time, true} <- {:time, left > 0},
+         {:alive, true} <- {:alive, Process.alive?(connection)},
          {:ok, replies} <- Redix.pipeline(connection, commands, timeout: left) do
       {:ok, replies}
     else
-      false ->
+      {:time, false} ->
         unsent(connection, @late)
+
+      {:alive, false} ->
+        unsent(connection, problem(:noproc, deadline))
 
       # Redix had lost the connection before it got the commands.
       {:error, %{reason: :closed}} ->
@@ -165,9 +169,6 @@ defmodule VennacorMetrics.Shared.Connection do
         fail(connection, problem(reason, deadline))
     end
   catch
-    :exit, {:redix_exited_during_call, :noproc} ->
-      unsent(connection, problem(:noproc, deadline))
-
     :exit, reason ->
       fail(connection, problem(reason, deadline))
   end

@@ -609,6 +609,31 @@ defmodule VennacorMetrics.SharedTest do
       assert total(redis, "jobs_total") == 3
     end
 
+    test "ending the connection after Redis got the group counts nothing twice" do
+      for reason <- [:kill, :noproc] do
+        redis = TestRedis.start()
+        test = self()
+
+        {instance, _} =
+          start_proxy(redis, fn connection, index, run ->
+            reply = run.()
+            if {connection, index} == {0, 2}, do: silent(test, :stored), else: reply
+          end)
+
+        logged =
+          logged(fn ->
+            inc(instance, "a")
+            assert_receive :stored
+            Process.exit(whereis(instance, Redis), reason)
+            inc(instance, "a", 2)
+            flush(instance)
+          end)
+
+        assert logged == [dropped(@failed)]
+        assert total(redis, "jobs_total") == 3
+      end
+    end
+
     test "killing processes at any moment never counts twice, and the rest arrives" do
       redis = TestRedis.start()
       # Between taking and writing, so that some of the kills fall there.
