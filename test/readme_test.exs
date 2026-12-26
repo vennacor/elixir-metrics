@@ -52,6 +52,20 @@ defmodule VennacorMetrics.ReadmeTest do
     assert samples() == []
   end
 
+  test "the telemetry example counts by status, whatever the method" do
+    [library | _] = blocks(section("Telemetry definitions"))
+    {library, _} = Code.eval_string(library)
+    start_supervised!(library)
+
+    for method <- ["GET", "BREW"] do
+      conn = %Plug.Conn{method: method, status: 200}
+      :telemetry.execute([:phoenix, :endpoint, :stop], %{duration: 1}, %{conn: conn})
+    end
+
+    assert Enum.filter(samples(), &String.starts_with?(&1, "phoenix_")) ==
+             [~s(phoenix_endpoint_stop_duration{status="200"} 2)]
+  end
+
   test "the Erlang VM metric it names exists" do
     assert [name] = Regex.run(~r/erlang_vm_\w+/, @readme)
     start_supervised!({VennacorMetrics, metrics: [], vm_metrics: true})

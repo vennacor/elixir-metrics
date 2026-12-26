@@ -76,6 +76,12 @@ defmodule VennacorMetrics.HttpTest do
         end
       end
 
+      test "a raise without a status is recorded without one", %{instance: instance} do
+        request(connect(), {"GET", "/no-status"})
+        assert_receive {:over, _}
+        assert recorded(instance) == [{"GET", "unmatched", "", 1}]
+      end
+
       test "scrapes and excepted paths are not recorded", %{instance: instance} do
         socket = connect()
 

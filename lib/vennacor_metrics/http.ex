@@ -58,8 +58,10 @@ defmodule VennacorMetrics.Http do
   defp handle([:phoenix, :endpoint, :stop], %{conn: conn}, instance, except),
     do: finish(instance, conn, conn.status, except)
 
-  defp handle([:phoenix, :error_rendered], metadata, instance, except),
-    do: finish(instance, metadata.conn, Plug.Conn.Status.code(metadata.status), except)
+  defp handle([:phoenix, :error_rendered], metadata, instance, except) do
+    status = metadata.status && Plug.Conn.Status.code(metadata.status)
+    finish(instance, metadata.conn, status, except)
+  end
 
   defp finish(instance, conn, status, except) do
     request = Process.delete({__MODULE__, instance})
