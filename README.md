@@ -236,7 +236,7 @@ plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]
 Each answered request that reaches this line is recorded once, also when the app raises, throws or
 exits. The time runs from this line until the answer starts, so a long download counts only until its
 first byte. If your error page itself fails, `status` is the one that the page was for. If `send_file`
-cannot read its file, `status` is the one that the answer was meant to have, although the client gets
+cannot read its file, `status` is the one that the answer was meant to have, even if the client gets
 500.
 
 If a request passes this line twice, as with a second endpoint or a forwarded pipeline that has the
@@ -473,8 +473,8 @@ about a metric or label that does not exist fails.
 
 The fake catches the test process, its tasks, and processes such as a `GenServer` that it starts, also
 with `start_supervised`. So tests with a fake can run at the same time. It does not catch a process
-that your app started, one made with a bare `spawn`, or one that a task of your app's own
-`Task.Supervisor` starts. For those, use `fake(global: true)`, which
+that your app started, one made with a bare `spawn`, or one such as a GenServer that a task of
+your app's own `Task.Supervisor` starts. For those, use `fake(global: true)`, which
 catches every process that has no fake of its own. Only one global fake can be active, so such a test
 cannot be `async`.
 
