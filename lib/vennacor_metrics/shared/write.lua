@@ -31,15 +31,20 @@ for i, field in ipairs(fields) do
     old[i] = redis.call('HGET', KEYS[1], field)
     local command = i == 1 and 'HINCRBYFLOAT' or 'HINCRBY'
     local reply = redis.pcall(command, KEYS[1], field, ARGV[4 + 2 * i])
-    if type(reply) == 'table' and reply.err then
-        for j = 1, i - 1 do
+    local problem = type(reply) == 'table' and reply.err
+    -- Redis adds with more range than a double, which is all that readers of the total have.
+    if i == 1 and not problem and math.abs(tonumber(reply)) == math.huge then
+        problem = 'ERR increment would produce NaN or Infinity'
+    end
+    if problem then
+        for j = 1, i do
             if old[j] then
                 redis.call('HSET', KEYS[1], fields[j], old[j])
             else
                 redis.call('HDEL', KEYS[1], fields[j])
             end
         end
-        return redis.error_reply(reply.err)
+        return redis.error_reply(problem)
     end
 end
 

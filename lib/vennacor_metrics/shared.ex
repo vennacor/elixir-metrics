@@ -132,7 +132,8 @@ defmodule VennacorMetrics.Shared do
         host: uri.host,
         port: port,
         username: username,
-        password: password,
+        # Without a password, Redix would leave out the login and connect as the default user.
+        password: password || (username && ""),
         database: database
       }
     else

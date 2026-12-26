@@ -40,7 +40,7 @@ defmodule VennacorMetrics.Settings do
     check_known(options, @settings, "unknown setting")
 
     registry = Keyword.get(options, :registry, instance)
-    ensure(is_atom(registry) and registry != nil, "registry must be the name of a registry")
+    ensure(registry?(registry), "registry must be the name of a registry")
 
     mistakes = Keyword.get_lazy(options, :mistakes, &default_mistakes/0)
     ensure(mistakes in [:raise, :report], "mistakes must be :raise or :report")
@@ -66,6 +66,7 @@ defmodule VennacorMetrics.Settings do
         if(queue_sizes, do: QueueSizes.definitions(), else: [])
 
     %{
+      id: make_ref(),
       instance: instance,
       registry: registry,
       mistakes: mistakes,
@@ -213,6 +214,13 @@ defmodule VennacorMetrics.Settings do
     full_name =
       if defaults.namespace == "", do: name, else: "#{defaults.namespace}_#{name}"
 
+    buckets = metric_buckets(kind, name, options, defaults.buckets)
+
+    ensure(
+      shared or buckets == nil or distinct_as_text?(buckets),
+      "histogram [#{name}]: two buckets are equal in the ten decimals that prometheus writes"
+    )
+
     %Metric{
       kind: kind,
       name: name,
@@ -220,7 +228,7 @@ defmodule VennacorMetrics.Settings do
       help: help(definition.help, name, full_name, shared),
       labels: labels(Keyword.get(options, :labels, []), kind, name, defaults.labels),
       default_labels: defaults.labels,
-      buckets: metric_buckets(kind, name, options, defaults.buckets),
+      buckets: buckets,
       shared: shared
     }
   end
@@ -330,6 +338,17 @@ defmodule VennacorMetrics.Settings do
     do: first / 1 < second / 1 and ascending?([second | rest])
 
   defp ascending?(_), do: true
+
+  defp distinct_as_text?(buckets) do
+    buckets
+    |> Enum.map(&Float.round(&1 / 1, 10))
+    |> Enum.chunk_every(2, 1, :discard)
+    |> Enum.all?(fn [first, second] -> first != second end)
+  end
+
+  # `prometheus` puts the name in patterns for ETS, where these atoms match every registry.
+  defp registry?(name),
+    do: is_atom(name) and name != nil and not (Atom.to_string(name) =~ ~r/\A(_|\$\d+)\z/)
 
   defp default_mistakes, do: if(mix_env() in [:dev, :test], do: :raise, else: :report)
 

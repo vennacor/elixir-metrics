@@ -110,6 +110,24 @@ defmodule VennacorMetrics.ConnectionTest do
       assert TestRedis.dump(redis) == %{}
     end
 
+    test "stores no total that is larger than a double" do
+      redis = TestRedis.start()
+      seconds = metric(redis, histogram(:seconds, "", buckets: [1]))
+      problem = "Redis answered: ERR increment would produce NaN or Infinity"
+
+      for sum <- [1.7e308, -1.7e308], label <- ["#{sum}"] do
+        entry = observed(seconds, sum, [1, 1], [label])
+        assert write!(settings(redis.url), [entry]) == [:stored]
+        stored = TestRedis.dump(redis)
+        assert write!(settings(redis.url), [entry]) == [{:failed, problem}]
+        assert TestRedis.dump(redis) == stored
+
+        assert write!(settings(redis.url), [observed(seconds, -sum, [0, 1], [label])]) == [
+                 :stored
+               ]
+      end
+    end
+
     test "compares the stored definition" do
       redis = TestRedis.start()
       settings = settings(redis.url)
@@ -231,6 +249,22 @@ defmodule VennacorMetrics.ConnectionTest do
     assert Stub.commands(stub) == ["AUTH SCRIPT EVALSHA EVALSHA EVALSHA EVALSHA"]
   end
 
+  test "logs in with a user name that has no password, and not without a login" do
+    test = self()
+
+    stub =
+      Stub.start(fn connection, index, command ->
+        if index == 0, do: send(test, {:first, command})
+        # Without a login, every command comes one place earlier.
+        accept(connection, index + connection, command)
+      end)
+
+    write!(settings(String.replace(stub.url, ":secret@", "@")), some_entries(1))
+    assert_receive {:first, ["AUTH", "user", ""]}
+    write!(settings(String.replace(stub.url, "user:secret@", ":@")), some_entries(1))
+    assert_receive {:first, ["SCRIPT" | _]}
+  end
+
   test "a refused script sends nothing" do
     for {reply, message} <- [
           {"-OOM command not allowed\r\n", "Redis answered: OOM"},
@@ -323,7 +357,7 @@ defmodule VennacorMetrics.ConnectionTest do
     settings = settings(stub.url)
     assert Connection.ready(nil, settings, deadline(0)) == {:error, late()}
     assert {:ok, connection} = Connection.ready(nil, settings, deadline())
-    assert Connection.write(connection, some_entries(1), 1, deadline(0)) == {:error, late()}
+    assert Connection.write(connection, some_entries(1), 1, deadline(0)) == {:unsent, late()}
     assert_receive {:connection_ended, 0}
     assert Stub.commands(stub) == ["AUTH SCRIPT"]
   end

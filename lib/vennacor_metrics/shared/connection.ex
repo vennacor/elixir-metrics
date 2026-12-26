@@ -30,8 +30,9 @@ defmodule VennacorMetrics.Shared.Connection do
     end
   end
 
+  @doc "Stores totals. `:unsent` means that Redis got none of them, `:error` that it may have."
   @spec write(pid(), [entry()], integer(), integer()) ::
-          {:ok, [outcome()]} | {:error, String.t()}
+          {:ok, [outcome()]} | {:unsent, String.t()} | {:error, String.t()}
   def write(connection, entries, unix, deadline) do
     commands = Enum.map(entries, &command(&1, unix))
 
@@ -99,7 +100,7 @@ defmodule VennacorMetrics.Shared.Connection do
     case pipeline(connection, [["SCRIPT", "LOAD", @script]], deadline) do
       {:ok, [%Redix.Error{message: message}]} -> fail(connection, answer(message))
       {:ok, _} -> {:ok, connection}
-      error -> error
+      {_, message} -> {:error, message}
     end
   end
 
@@ -153,7 +154,7 @@ defmodule VennacorMetrics.Shared.Connection do
          {:ok, replies} <- Redix.pipeline(connection, commands, timeout: left) do
       {:ok, replies}
     else
-      false -> fail(connection, @late)
+      false -> {:unsent, elem(fail(connection, @late), 1)}
       {:error, %{reason: reason}} -> fail(connection, problem(reason, deadline))
     end
   catch

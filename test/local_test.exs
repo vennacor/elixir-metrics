@@ -3,6 +3,17 @@ defmodule VennacorMetrics.LocalTest.Raising do
   defimpl(String.Chars, do: def(to_string(_), do: raise("secret")))
 end
 
+defmodule VennacorMetrics.LocalTest.Waiting do
+  defstruct [:test]
+
+  defimpl String.Chars do
+    def to_string(%{test: test}) do
+      send(test, {:waiting, self()})
+      receive do: (:go -> "secret")
+    end
+  end
+end
+
 defmodule VennacorMetrics.LocalTest do
   use ExUnit.Case
 
@@ -12,6 +23,7 @@ defmodule VennacorMetrics.LocalTest do
   alias VennacorMetrics.Instance
   alias VennacorMetrics.Instances
   alias VennacorMetrics.LocalTest.Raising
+  alias VennacorMetrics.LocalTest.Waiting
   alias VennacorMetrics.Report
 
   @moduletag :capture_log
@@ -584,6 +596,49 @@ defmodule VennacorMetrics.LocalTest do
       assert lines(VennacorMetrics.render(two)) == ["open 0"]
     end
 
+    test "a value recorded over a stop and a new start does not count in the new one" do
+      dropped = "metric [jobs_total]: the library started again while they were recorded"
+
+      for {options, problem} <- [
+            {[], @not_running},
+            {[shared: [url: "redis://localhost:1", namespace: "", send: true]], dropped}
+          ] do
+        jobs = counter(:jobs_total, "", labels: [:queue], shared: options != [])
+        options = [metrics: [jobs], mistakes: :raise] ++ options
+        start(options)
+        waiting = %Waiting{test: self()}
+        task = Task.async(fn -> VennacorMetrics.inc(:jobs_total, queue: waiting) end)
+        assert_receive {:waiting, process}
+        stop_supervised!(VennacorMetrics)
+        start(options)
+
+        log =
+          capture_log(fn ->
+            send(process, :go)
+            assert Task.await(task) == :ok
+            VennacorMetrics.flush()
+            assert lines() == []
+            stop_supervised!(VennacorMetrics)
+          end)
+
+        assert log =~ problem
+        refute log =~ "could not"
+        refute log =~ "secret"
+      end
+    end
+
+    test "records after its process was killed" do
+      supervisor = start(metrics: [gauge(:open, "")])
+      [{_, instance, _, _}] = Supervisor.which_children(supervisor)
+      monitor = Process.monitor(instance)
+      Process.exit(instance, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, :killed}
+      assert [{_, restarted, _, _}] = Supervisor.which_children(supervisor)
+      assert is_pid(restarted) and restarted != instance
+      VennacorMetrics.inc(:open)
+      assert lines() == ["open 1"]
+    end
+
     test "treats a metric that is not registered as not running" do
       start(metrics: [counter(:jobs_total, "")], mistakes: :raise)
       :prometheus_counter.deregister(VennacorMetrics, "jobs_total")
@@ -671,7 +726,51 @@ defmodule VennacorMetrics.LocalTest do
     end
   end
 
+  describe "names of series" do
+    test "that the app's registry already gives are refused, on both sides" do
+      Process.flag(:trap_exit, true)
+      registry = registry([])
+      own = [help: "Own", registry: registry]
+      :prometheus_histogram.declare([name: :h, buckets: [1]] ++ own)
+      :prometheus_summary.declare([name: :s] ++ own)
+
+      for name <- [:a_count, :b_bucket, :c_sum],
+          do: :prometheus_gauge.declare([name: name] ++ own)
+
+      for {metric, name} <- [
+            {gauge(:h_bucket, ""), "h_bucket"},
+            {gauge(:h_count, ""), "h_count"},
+            {gauge(:h_sum, ""), "h_sum"},
+            {gauge(:s_count, ""), "s_count"},
+            {gauge(:s_sum, ""), "s_sum"},
+            {histogram(:a, ""), "a_count"},
+            {histogram(:b, ""), "b_bucket"},
+            {histogram(:c, ""), "c_sum"}
+          ] do
+        assert VennacorMetrics.start_link(registry: registry, metrics: [metric]) ==
+                 {:error, "metric [#{name}] is already in the registry"}
+      end
+
+      metrics = [gauge(:s_bucket, ""), gauge(:h_other, ""), gauge(:a, "")]
+      assert {:ok, supervisor} = VennacorMetrics.start_link(registry: registry, metrics: metrics)
+      Supervisor.stop(supervisor)
+    end
+  end
+
   describe "vm_metrics" do
+    test "are refused when the app already has a metric with such a name" do
+      Process.flag(:trap_exit, true)
+      registry = registry([])
+      name = "erlang_vm_processes"
+      :prometheus_gauge.declare(name: name, help: "Own", registry: registry)
+      :prometheus_gauge.set(registry, name, [], 3)
+
+      assert VennacorMetrics.start_link(registry: registry, vm_metrics: true) ==
+               {:error, "metric [#{name}] is already in the registry"}
+
+      assert lines(:prometheus_text_format.format(registry)) == ["#{name} 3"]
+    end
+
     test "adds the Erlang metrics without the allocators" do
       start(vm_metrics: true)
       text = VennacorMetrics.render()

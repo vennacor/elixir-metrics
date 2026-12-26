@@ -26,7 +26,7 @@ defmodule VennacorMetrics.BufferTest do
   defp jobs, do: counter(:jobs_total, "", labels: [:queue], shared: true)
 
   defp add(config, name, value, labels \\ []),
-    do: Buffer.add(config.instance, config.metrics[name], value, labels)
+    do: Buffer.add(config, config.metrics[name], value, labels)
 
   defp inc(config, queue), do: add(config, "jobs_total", 1, [queue])
 
@@ -212,41 +212,97 @@ defmodule VennacorMetrics.BufferTest do
     assert logged(fn -> stop_supervised!(config.instance) end) == [@stopped]
   end
 
-  test "a crash is not reported as a stop" do
-    config = start([])
+  test "an unexpected message is not reported as a stop" do
+    for send <- [&catch_exit(GenServer.call(&1, :unknown)), &GenServer.cast(&1, :unknown)] do
+      config = start([])
+      buffer = Process.whereis(Buffer.name(config.instance))
+      monitor = Process.monitor(buffer)
 
-    logged =
-      logged(fn ->
-        inc(config, "a")
-        catch_exit(GenServer.call(Buffer.name(config.instance), :unknown))
-      end)
+      logged =
+        logged(fn ->
+          inc(config, "a")
+          send.(buffer)
+          assert_receive {:DOWN, ^monitor, _, _, _}
+        end)
 
-    assert @failed in logged
-    refute @stopped in logged
+      assert @failed in logged
+      refute @stopped in logged
+    end
   end
 
-  test "a value for a metric that is unknown or defined differently is reported" do
+  test "a value that was recorded for an earlier start is reported" do
     config = start([])
     inc(config, "a")
 
     for {metric, labels} <- [
+          {jobs(), ["secret"]},
           {counter(:old_total, "", labels: [:queue], shared: true), ["secret"]},
-          {counter(:jobs_total, "", labels: [:queue, :user], shared: true), ["a", "secret"]},
-          {histogram(:jobs_total, "", labels: [:queue], shared: true), ["secret"]}
+          {counter(:jobs_total, "", labels: [:queue, :user], shared: true), ["a", "secret"]}
         ] do
       shared = [url: "redis://localhost", namespace: "app"]
       {:ok, old} = Settings.check([shared: shared, metrics: [metric]], config.instance)
       name = to_string(metric.name)
+      problem = "the library started again while they were recorded"
 
       assert logged(fn ->
                add(old, name, 1, labels)
                :sys.get_state(Buffer.name(config.instance))
-             end) == [
-               "dropped values of metric [#{name}]: the library started again with other metrics"
-             ]
+             end) == ["dropped values of metric [#{name}]: #{problem}"]
     end
 
     assert [{"jobs_total", ~S(["a"]), 1.0, _}] = send_round(config)
+  end
+
+  test "totals that were not sent wait for the next round with what came since" do
+    seconds = histogram(:seconds, "", buckets: [1, 2], shared: true)
+    config = start([max_series: 1], [jobs(), seconds])
+    inc(config, "a")
+    send_round(config)
+
+    for _ <- 1..2 do
+      inc(config, "a")
+      inc(config, "new")
+      for value <- [0.5, 1.5], do: add(config, "seconds", value)
+      before = held(config)
+      {:ok, totals} = take(config)
+      add(config, "jobs_total", 0.5, ["a"])
+      add(config, "seconds", 1.5)
+      add(config, "seconds", 9)
+      Buffer.settle(config.instance, {:unsent, totals})
+      assert held(config) == before
+    end
+
+    assert logged(fn ->
+             assert config |> send_round() |> Enum.sort() == [
+                      {"jobs_total", ~S(["a"]), 3.0, %{}},
+                      {"jobs_total", ~S(["new"]), 2.0, %{}},
+                      {"seconds", "[]", 25.0, %{0 => 2, 1 => 4, 2 => 2}}
+                    ]
+
+             assert send_round(config) == []
+             stop_supervised!(config.instance)
+           end) == []
+  end
+
+  test "keeps the newer total when it cannot be added to one that was not sent" do
+    config = start([])
+    add(config, "jobs_total", @largest, ["a"])
+    inc(config, "b")
+    {:ok, totals} = take(config)
+    add(config, "jobs_total", @largest / 2, ["a"])
+
+    assert logged(fn -> Buffer.settle(config.instance, {:unsent, totals}) end) ==
+             ["metric [jobs_total] cannot add a value this large"]
+
+    assert config |> send_round() |> Enum.map(&elem(&1, 2)) |> Enum.sort() == [1.0, @largest / 2]
+  end
+
+  test "compares a value with the buckets as the numbers that are stored" do
+    bound = 9_007_199_254_740_992
+    config = start([], [histogram(:bytes, "", buckets: [bound, bound * 4], shared: true)])
+    add(config, "bytes", bound + 1)
+    assert [{"bytes", "[]", sum, %{0 => 1}}] = send_round(config)
+    assert sum == bound / 1
   end
 
   test "a value for a buffer that is gone is reported" do

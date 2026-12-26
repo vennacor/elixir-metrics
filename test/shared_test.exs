@@ -332,6 +332,46 @@ defmodule VennacorMetrics.SharedTest do
       end
     end
 
+    test "a group that was not sent before the time was over is kept, and arrives exactly" do
+      redis = TestRedis.start()
+      rounds = :atomics.new(1, [])
+
+      slow_once = fn ->
+        if :atomics.add_get(rounds, 1, 1) == 1, do: Process.sleep(1100)
+        System.os_time(:second)
+      end
+
+      seconds = histogram(:seconds, "", buckets: [1, 2], shared: true)
+      instance = start(redis, [now: slow_once], [jobs(), seconds])
+
+      logged =
+        logged(fn ->
+          :sys.suspend(name(instance, Sender))
+          inc_each(instance, 1..199)
+
+          for value <- [0.5, 1.5],
+              do: VennacorMetrics.record(instance, :observe, :seconds, value, [])
+
+          :sys.resume(name(instance, Sender))
+          flush(instance)
+          assert TestRedis.dump(redis) == %{}
+          inc_each(instance, 1..199)
+          VennacorMetrics.record(instance, :observe, :seconds, 1.5, [])
+          flush(instance)
+          stop_supervised!(instance)
+        end)
+
+      assert logged == [yet(@late)]
+      assert total(redis, "jobs_total") == 398
+      stored = TestRedis.dump(redis)[TestRedis.key(redis, ":histogram:seconds")]
+
+      assert %{
+               ~S({"b":1,"labelValues":[]}) => "1",
+               ~S({"b":2,"labelValues":[]}) => "2",
+               ~S({"b":"sum","labelValues":[]}) => "3.5"
+             } = stored
+    end
+
     test "values recorded during an outage of several seconds are all stored afterwards" do
       redis = TestRedis.start()
       up = :atomics.new(1, [])
@@ -423,6 +463,9 @@ defmodule VennacorMetrics.SharedTest do
                  flush(instance)
                end) == logged
 
+        key = TestRedis.key(redis, ":counter:jobs_total")
+        counts = for {"[" <> _, value} <- TestRedis.dump(redis)[key] || %{}, do: value
+        assert Enum.uniq(counts) in [[], ["1"]]
         first = total(redis, "jobs_total")
         if logged == [], do: assert(first == series), else: assert(first < series)
         :atomics.put(slow, 1, 1)
@@ -544,7 +587,7 @@ defmodule VennacorMetrics.SharedTest do
       supervisor = Process.whereis(instance)
 
       for i <- 1..60 do
-        inc(instance, "a")
+        inc(instance, "interrupted #{i}")
         flush = Task.async(fn -> flush(instance) end)
         Process.sleep(rem(i, 7))
         process = whereis(instance, Enum.at([Sender, Redis], rem(i, 2)))
@@ -554,9 +597,10 @@ defmodule VennacorMetrics.SharedTest do
         eventually(fn -> flush(instance) && total(redis, "jobs_total") >= i * 1000 end)
       end
 
-      assert_between(total(redis, "jobs_total"), 60_000, 60_060)
       key = TestRedis.key(redis, ":counter:jobs_total")
-      assert %{~S(["after"]) => "60000"} = TestRedis.dump(redis)[key]
+      assert {"60000", stored} = Map.pop(TestRedis.dump(redis)[key], ~S(["after"]))
+      # Each was recorded once, so more than 1 would be a value that was counted twice.
+      assert for({"[\"interrupted" <> _, value} <- stored, value != "1", do: value) == []
       assert Process.whereis(instance) == supervisor
     end
 

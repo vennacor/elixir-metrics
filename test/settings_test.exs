@@ -57,6 +57,8 @@ defmodule VennacorMetrics.SettingsTest do
        "metric [queue_size] is already defined differently"},
       {[registry: "default"], "registry must be the name of a registry"},
       {[registry: nil], "registry must be the name of a registry"},
+      {[registry: :_], "registry must be the name of a registry"},
+      {[registry: :"$1"], "registry must be the name of a registry"},
       {[default_labels: %{app: "a"}], "default labels must be a keyword list"},
       {[default_labels: ["my-app": "a"]], "invalid default label name [my-app]"},
       {[default_labels: [__app: "a"]], "invalid default label name [__app]"},
@@ -168,6 +170,27 @@ defmodule VennacorMetrics.SettingsTest do
              buckets: @default_buckets,
              shared: false
            }
+  end
+
+  test "refuses local buckets that prometheus writes as one" do
+    message = "histogram [a]: two buckets are equal in the ten decimals that prometheus writes"
+
+    for buckets <- [[0.3, 0.1 + 0.2], [1, 1.00000000001], [1.0e-12, 1.0e-11]] do
+      assert error(metrics: [histogram(:a, "", buckets: buckets)]) == message
+      assert error(metrics: [histogram(:a, "")], default_buckets: buckets) == message
+
+      options = [
+        shared: [url: "redis://localhost", namespace: ""],
+        metrics: [histogram(:a, "", buckets: buckets, shared: true)]
+      ]
+
+      assert {:ok, _} = Settings.check(options, :settings_test)
+    end
+
+    for buckets <- [@default_buckets, [1, 1.0e300], [1, 1.0000000001]] do
+      options = [metrics: [histogram(:a, "", buckets: buckets)]]
+      assert {:ok, _} = Settings.check(options, :settings_test)
+    end
   end
 
   test "uses the app's default buckets where a histogram names none" do

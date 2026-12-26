@@ -4,6 +4,7 @@ defmodule VennacorMetrics.ConnectionLogTest do
   import ExUnit.CaptureLog
 
   alias VennacorMetrics.Instance
+  alias VennacorMetrics.Report
   alias VennacorMetrics.Shared.Buffer
   alias VennacorMetrics.Shared.Sender
 
@@ -147,6 +148,39 @@ defmodule VennacorMetrics.ConnectionLogTest do
 
       if index > 0, do: assert(log =~ "Supervisor")
       for part <- ["user", "secret", stub.address], do: refute(log =~ part)
+    end
+  end
+
+  test "messages that the buffer had not read are in no log" do
+    Logger.configure(level: :debug)
+    on_exit(fn -> Logger.configure(level: :warning) end)
+
+    for send <- [
+          &GenServer.cast(&1, :unknown),
+          &send(&1, {:"$gen_call", {self(), make_ref()}, :unknown})
+        ] do
+      options = [shared: [url: "redis://localhost:1", namespace: "", send: true]]
+      jobs = counter(:jobs_total, "", labels: [:user], shared: true)
+      instance = :"metrics_#{System.unique_integer([:positive])}"
+      :ets.delete_all_objects(Report)
+
+      log =
+        capture_log(fn ->
+          assert {:ok, supervisor} =
+                   VennacorMetrics.start_link([metrics: [jobs]] ++ options, instance)
+
+          buffer = Process.whereis(Buffer.name(instance))
+          monitor = Process.monitor(buffer)
+          :sys.suspend(buffer)
+          send.(buffer)
+          VennacorMetrics.record(instance, :inc, :jobs_total, 1234.5, user: "private label")
+          :sys.resume(buffer)
+          assert_receive {:DOWN, ^monitor, _, _, _}
+          Supervisor.stop(supervisor)
+        end)
+
+      assert log =~ "dropped shared metrics: sending them failed unexpectedly"
+      for part <- ["private label", "1234.5"], do: refute(log =~ part)
     end
   end
 
