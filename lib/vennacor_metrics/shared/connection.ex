@@ -30,8 +30,9 @@ defmodule VennacorMetrics.Shared.Connection do
     end
   end
 
+  @doc "Stores totals. `:unsent` means that Redis got none of them, `:error` that it may have."
   @spec write(pid(), [entry()], integer(), integer()) ::
-          {:ok, [outcome()]} | {:error, String.t()}
+          {:ok, [outcome()]} | {:unsent, String.t()} | {:error, String.t()}
   def write(connection, entries, unix, deadline) do
     commands = Enum.map(entries, &command(&1, unix))
 
@@ -99,7 +100,7 @@ defmodule VennacorMetrics.Shared.Connection do
     case pipeline(connection, [["SCRIPT", "LOAD", @script]], deadline) do
       {:ok, [%Redix.Error{message: message}]} -> fail(connection, answer(message))
       {:ok, _} -> {:ok, connection}
-      error -> error
+      {_, message} -> {:error, message}
     end
   end
 
@@ -149,15 +150,32 @@ defmodule VennacorMetrics.Shared.Connection do
   defp pipeline(connection, commands, deadline) do
     left = left(deadline)
 
-    with true <- left > 0,
+    with {:time, true} <- {:time, left > 0},
+         {:alive, true} <- {:alive, Process.alive?(connection)},
          {:ok, replies} <- Redix.pipeline(connection, commands, timeout: left) do
       {:ok, replies}
     else
-      false -> fail(connection, @late)
-      {:error, %{reason: reason}} -> fail(connection, problem(reason, deadline))
+      {:time, false} ->
+        unsent(connection, @late)
+
+      {:alive, false} ->
+        unsent(connection, problem(:noproc, deadline))
+
+      # Redix had lost the connection before it got the commands.
+      {:error, %{reason: :closed}} ->
+        unsent(connection, problem(:closed, deadline))
+
+      {:error, %{reason: reason}} ->
+        fail(connection, problem(reason, deadline))
     end
   catch
-    :exit, reason -> fail(connection, problem(reason, deadline))
+    :exit, reason ->
+      fail(connection, problem(reason, deadline))
+  end
+
+  defp unsent(connection, message) do
+    close(connection)
+    {:unsent, message}
   end
 
   defp fail(connection, message) do

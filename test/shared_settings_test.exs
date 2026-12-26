@@ -36,7 +36,7 @@ defmodule VennacorMetrics.SharedSettingsTest do
           {"REDIS://[::1]:7000/0", %{host: "::1", port: 7000}},
           {"redis://us%40er:p%2Fa%3As%25s@localhost", %{username: "us@er", password: "p/a:s%s"}},
           {"redis://:secret@localhost", %{password: "secret"}},
-          {"redis://user@localhost", %{username: "user"}},
+          {"redis://user@localhost", %{username: "user", password: ""}},
           {"redis://user:a:b@localhost", %{username: "user", password: "a:b"}},
           {"redis://user:a+b@localhost/2147483647",
            %{username: "user", password: "a+b", database: 2_147_483_647}}

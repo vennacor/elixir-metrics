@@ -11,6 +11,7 @@ defmodule VennacorMetrics.Shared.Buffer do
   @longest_queue 10_000
   @failed "dropped shared metrics: sending them failed unexpectedly"
   @stopped "dropped shared metrics: they could not be sent before the stop"
+  @unexpected {:shutdown, :unexpected_message}
 
   @type series :: {name :: String.t(), member :: String.t()}
   @type total ::
@@ -25,11 +26,12 @@ defmodule VennacorMetrics.Shared.Buffer do
     do: GenServer.start_link(__MODULE__, config, name: name(config.().instance))
 
   @doc "Adds a checked value. Waits only when the buffer is far behind."
-  @spec add(atom(), Metric.t(), number(), [String.t()]) :: :ok
-  def add(instance, metric, value, label_values) do
+  @spec add(map(), Metric.t(), number(), [String.t()]) :: :ok
+  def add(%{instance: instance, id: id}, metric, value, label_values) do
+    value = value / 1
     buckets = metric.buckets || []
-    bucket = Enum.find_index(buckets, &(value <= &1)) || length(buckets)
-    message = {:add, metric, Text.json(label_values), value / 1, metric.buckets && bucket}
+    bucket = Enum.find_index(buckets, &(value <= &1 / 1)) || length(buckets)
+    message = {:add, id, metric.name, Text.json(label_values), value, metric.buckets && bucket}
 
     with buffer when is_pid(buffer) <- Process.whereis(name(instance)),
          {:message_queue_len, waiting} <- Process.info(buffer, :message_queue_len) do
@@ -53,7 +55,7 @@ defmodule VennacorMetrics.Shared.Buffer do
     do: GenServer.call(name(instance), {:take, group, deadline}, :infinity)
 
   @doc "Ends the group that was taken. `nil` means that nobody knows what was stored."
-  @spec settle(atom(), [Connection.outcome()] | nil) :: :ok
+  @spec settle(atom(), [Connection.outcome()] | {:unsent, [total()]} | nil) :: :ok
   def settle(instance, outcomes),
     do: GenServer.call(name(instance), {:settle, outcomes}, :infinity)
 
@@ -66,23 +68,24 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   @impl true
   def init(config) do
-    %{metrics: metrics, shared: settings} = config.()
+    %{id: id, metrics: metrics, shared: settings} = config.()
     Process.flag(:trap_exit, true)
 
     metrics =
       for {name, %{shared: true} = metric} <- metrics, into: %{} do
         %{limit: limit} = Shared.definition(metric, settings)
-        {name, %{definition: metric, limit: limit, series: %{}, accepted: 0}}
+        {name, %{full_name: metric.full_name, limit: limit, series: %{}, accepted: 0}}
       end
 
-    {:ok, %{metrics: metrics, taken: [], round: 0}}
+    {:ok, %{id: id, metrics: metrics, taken: [], round: 0}}
   end
 
   @impl true
-  def handle_cast({:add, _, _, _, _} = message, state), do: {:noreply, add(state, message)}
+  def handle_cast({:add, _, _, _, _, _} = message, state), do: {:noreply, add(state, message)}
+  def handle_cast(_message, state), do: {:stop, @unexpected, state}
 
   @impl true
-  def handle_call({:add, _, _, _, _} = message, _from, state),
+  def handle_call({:add, _, _, _, _, _} = message, _from, state),
     do: {:reply, :ok, add(state, message)}
 
   def handle_call(:waiting, _from, state) do
@@ -101,15 +104,26 @@ defmodule VennacorMetrics.Shared.Buffer do
     end
   end
 
+  def handle_call({:settle, {:unsent, totals}}, _from, state),
+    do: {:reply, :ok, %{Enum.reduce(totals, state, &put_back/2) | taken: []}}
+
   def handle_call({:settle, outcomes}, _from, state),
     do: {:reply, :ok, settle_taken(state, outcomes)}
+
+  def handle_call(_message, _from, state), do: {:stop, @unexpected, state}
+
+  @impl true
+  def handle_info(_message, state), do: {:noreply, state}
 
   @impl true
   def terminate(reason, state) do
     {:message_queue_len, unread} = Process.info(self(), :message_queue_len)
 
     if unread > 0 or state.taken != [] or waiting_series(state) != [],
-      do: Report.report(if stop?(reason), do: @stopped, else: @failed)
+      do: Report.report(if stop?(reason) and reason != @unexpected, do: @stopped, else: @failed)
+
+    # A crash report shows the unread messages, which contain label values.
+    Logger.put_process_level(self(), :none)
   end
 
   @impl true
@@ -118,25 +132,13 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   defp not_running, do: Report.report("dropped shared metrics: the buffer was not running")
 
-  defp add(state, {:add, %{name: name} = definition, member, value, bucket}) do
-    case state.metrics[name] do
-      %{definition: ^definition} = metric ->
-        add(state, metric, member, value, bucket)
-
-      # The caller read the definitions of an instance that has ended since.
-      _ ->
-        problem = "the library started again with other metrics"
-        Report.report("dropped values of metric [#{name}]: #{problem}")
-        state
-    end
-  end
-
-  defp add(state, %{definition: %{name: name}} = metric, member, value, bucket) do
+  defp add(%{id: id} = state, {:add, id, name, member, value, bucket}) do
+    metric = state.metrics[name]
     series = metric.series[member]
 
     if series == nil and metric.limit > 0 and
          map_size(metric.series) - metric.accepted >= metric.limit do
-      Report.report(full(metric.definition.full_name, metric.limit))
+      Report.report(full(metric.full_name, metric.limit))
       state
     else
       series = series || %{waiting: nil, round: 0}
@@ -144,7 +146,7 @@ defmodule VennacorMetrics.Shared.Buffer do
 
       case sum(sum, value) do
         :infinite ->
-          Report.report("metric [#{name}] cannot add a value this large")
+          too_large(name)
           state
 
         sum ->
@@ -153,6 +155,30 @@ defmodule VennacorMetrics.Shared.Buffer do
       end
     end
   end
+
+  # The caller read the settings of a start that has ended since.
+  defp add(state, {:add, _id, name, _member, _value, _bucket}) do
+    problem = "the library started again while they were recorded"
+    Report.report("dropped values of metric [#{name}]: #{problem}")
+    state
+  end
+
+  defp put_back({name, member, sum, buckets}, state) do
+    series = state.metrics[name].series[member]
+    {newer, newer_buckets} = series.waiting || {0.0, %{}}
+
+    case sum(newer, sum) do
+      :infinite ->
+        too_large(name)
+        state
+
+      sum ->
+        buckets = Map.merge(buckets, newer_buckets, fn _, one, other -> one + other end)
+        put_series(state, name, member, %{series | waiting: {sum, buckets}})
+    end
+  end
+
+  defp too_large(name), do: Report.report("metric [#{name}] cannot add a value this large")
 
   defp sum(sum, value) do
     sum + value

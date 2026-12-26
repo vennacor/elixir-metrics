@@ -29,23 +29,36 @@ defmodule VennacorMetrics.Local do
     for {original, collector} <- @vm_collectors, original not in registered, do: collector
   end
 
-  @doc "Finds a name that a collector of the registry already gives, whatever its kind."
-  @spec taken_name(atom(), [module()], [String.t()]) :: String.t() | nil
-  def taken_name(registry, collectors, names) do
-    Enum.find_value(collectors ++ :prometheus_registry.collectors(registry), fn collector ->
-      try do
-        :prometheus_collector.collect_mf(registry, collector, fn family ->
-          name = to_string(elem(family, 1))
-          if name in names, do: throw({:taken, name})
-        end)
+  @doc "Finds a name that would be in the registry twice, also as a series of a histogram."
+  @spec taken_name(atom(), [module()], [VennacorMetrics.Metric.t()]) :: String.t() | nil
+  def taken_name(registry, collectors, metrics) do
+    own = Enum.flat_map(metrics, &names(&1.full_name, &1.kind))
+    new = Enum.flat_map(collectors, &collected_names(registry, &1))
 
-        nil
-      catch
-        :throw, {:taken, name} -> name
-        _, _ -> nil
-      end
-    end)
+    existing =
+      registry
+      |> :prometheus_registry.collectors()
+      |> Enum.flat_map(&collected_names(registry, &1))
+
+    Enum.find(new, &(&1 in own)) || Enum.find(existing, &(&1 in own or &1 in new))
   end
+
+  defp collected_names(registry, collector) do
+    :prometheus_collector.collect_mf(registry, collector, fn family ->
+      names = names(to_string(elem(family, 1)), elem(family, 3))
+      Process.put(__MODULE__, Process.get(__MODULE__, []) ++ names)
+    end)
+
+    Process.delete(__MODULE__) || []
+  catch
+    _, _ -> Process.delete(__MODULE__) || []
+  end
+
+  defp names(name, kind) when kind in [:histogram, :HISTOGRAM],
+    do: [name, name <> "_bucket", name <> "_count", name <> "_sum"]
+
+  defp names(name, :SUMMARY), do: [name, name <> "_count", name <> "_sum"]
+  defp names(name, _kind), do: [name]
 
   @spec register(atom(), [VennacorMetrics.Metric.t()], [module()]) :: :ok
   def register(registry, metrics, collectors) do

@@ -102,13 +102,6 @@ defmodule VennacorMetrics.SharedTest do
     ""
   end
 
-  defp closed_port do
-    {:ok, listener} = :gen_tcp.listen(0, ip: {127, 0, 0, 1})
-    {:ok, port} = :inet.port(listener)
-    :gen_tcp.close(listener)
-    %{url: "redis://user:secret@127.0.0.1:#{port}"}
-  end
-
   describe "with Redis" do
     @describetag :redis
 
@@ -332,6 +325,46 @@ defmodule VennacorMetrics.SharedTest do
       end
     end
 
+    test "a group that was not sent before the time was over is kept, and arrives exactly" do
+      redis = TestRedis.start()
+      rounds = :atomics.new(1, [])
+
+      slow_once = fn ->
+        if :atomics.add_get(rounds, 1, 1) == 1, do: Process.sleep(1100)
+        System.os_time(:second)
+      end
+
+      seconds = histogram(:seconds, "", buckets: [1, 2], shared: true)
+      instance = start(redis, [now: slow_once], [jobs(), seconds])
+
+      logged =
+        logged(fn ->
+          :sys.suspend(name(instance, Sender))
+          inc_each(instance, 1..199)
+
+          for value <- [0.5, 1.5],
+              do: VennacorMetrics.record(instance, :observe, :seconds, value, [])
+
+          :sys.resume(name(instance, Sender))
+          flush(instance)
+          assert TestRedis.dump(redis) == %{}
+          inc_each(instance, 1..199)
+          VennacorMetrics.record(instance, :observe, :seconds, 1.5, [])
+          flush(instance)
+          stop_supervised!(instance)
+        end)
+
+      assert logged == [yet(@late)]
+      assert total(redis, "jobs_total") == 398
+      stored = TestRedis.dump(redis)[TestRedis.key(redis, ":histogram:seconds")]
+
+      assert %{
+               ~S({"b":1,"labelValues":[]}) => "1",
+               ~S({"b":2,"labelValues":[]}) => "2",
+               ~S({"b":"sum","labelValues":[]}) => "3.5"
+             } = stored
+    end
+
     test "values recorded during an outage of several seconds are all stored afterwards" do
       redis = TestRedis.start()
       up = :atomics.new(1, [])
@@ -423,6 +456,9 @@ defmodule VennacorMetrics.SharedTest do
                  flush(instance)
                end) == logged
 
+        key = TestRedis.key(redis, ":counter:jobs_total")
+        counts = for {"[" <> _, value} <- TestRedis.dump(redis)[key] || %{}, do: value
+        assert Enum.uniq(counts) in [[], ["1"]]
         first = total(redis, "jobs_total")
         if logged == [], do: assert(first == series), else: assert(first < series)
         :atomics.put(slow, 1, 1)
@@ -489,8 +525,38 @@ defmodule VennacorMetrics.SharedTest do
       assert total(redis, "jobs_total") == 2
     end
 
-    test "killing the sender or its connection loses only the group under way" do
-      for {part, message} <- [{Sender, dropped(@unexpected)}, {Redis, dropped(@failed)}] do
+    test "a connection that is lost before the group is sent loses nothing" do
+      redis = TestRedis.start()
+
+      {instance, _} =
+        start_proxy(
+          redis,
+          fn connection, index, run ->
+            if {connection, index} == {0, 1}, do: {:last, run.()}, else: run.()
+          end,
+          now: pausing()
+        )
+
+      logged =
+        logged(fn ->
+          inc(instance, "a")
+          assert_receive {:taken, sender}
+          connection = whereis(instance, Redis)
+          eventually(fn -> elem(:sys.get_state(connection), 0) == :disconnected end)
+          inc(instance, "a", 2)
+          send(sender, :go)
+          flush(instance)
+        end)
+
+      assert logged == [yet(@failed)]
+      assert total(redis, "jobs_total") == 3
+    end
+
+    test "killing the sender loses only the group under way, killing the connection nothing" do
+      for {part, message, stored} <- [
+            {Sender, dropped(@unexpected), 2},
+            {Redis, yet(@failed), 3}
+          ] do
         redis = TestRedis.start()
         instance = start(redis, now: pausing())
         supervisor = Process.whereis(instance)
@@ -510,7 +576,7 @@ defmodule VennacorMetrics.SharedTest do
           end)
 
         assert logged == [message]
-        assert total(redis, "jobs_total") == 2
+        assert total(redis, "jobs_total") == stored
         assert Process.whereis(instance) == supervisor
         assert whereis(instance, Buffer) == buffer
       end
@@ -536,6 +602,31 @@ defmodule VennacorMetrics.SharedTest do
       assert total(redis, "jobs_total") == 3
     end
 
+    test "ending the connection after Redis got the group counts nothing twice" do
+      for reason <- [:kill, :noproc] do
+        redis = TestRedis.start()
+        test = self()
+
+        {instance, _} =
+          start_proxy(redis, fn connection, index, run ->
+            reply = run.()
+            if {connection, index} == {0, 2}, do: silent(test, :stored), else: reply
+          end)
+
+        logged =
+          logged(fn ->
+            inc(instance, "a")
+            assert_receive :stored
+            Process.exit(whereis(instance, Redis), reason)
+            inc(instance, "a", 2)
+            flush(instance)
+          end)
+
+        assert logged == [dropped(@failed)]
+        assert total(redis, "jobs_total") == 3
+      end
+    end
+
     test "killing processes at any moment never counts twice, and the rest arrives" do
       redis = TestRedis.start()
       # Between taking and writing, so that some of the kills fall there.
@@ -544,7 +635,7 @@ defmodule VennacorMetrics.SharedTest do
       supervisor = Process.whereis(instance)
 
       for i <- 1..60 do
-        inc(instance, "a")
+        inc(instance, "interrupted #{i}")
         flush = Task.async(fn -> flush(instance) end)
         Process.sleep(rem(i, 7))
         process = whereis(instance, Enum.at([Sender, Redis], rem(i, 2)))
@@ -554,9 +645,10 @@ defmodule VennacorMetrics.SharedTest do
         eventually(fn -> flush(instance) && total(redis, "jobs_total") >= i * 1000 end)
       end
 
-      assert_between(total(redis, "jobs_total"), 60_000, 60_060)
       key = TestRedis.key(redis, ":counter:jobs_total")
-      assert %{~S(["after"]) => "60000"} = TestRedis.dump(redis)[key]
+      assert {"60000", stored} = Map.pop(TestRedis.dump(redis)[key], ~S(["after"]))
+      # Each was recorded once, so more than 1 would be a value that was counted twice.
+      assert for({"[\"interrupted" <> _, value} <- stored, value != "1", do: value) == []
       assert Process.whereis(instance) == supervisor
     end
 
@@ -741,7 +833,7 @@ defmodule VennacorMetrics.SharedTest do
   describe "with a Redis that never answers" do
     test "recording, flush and stop do not wait, the failure is logged once, and nothing is left" do
       for {server, logged} <- [
-            {closed_port(), [yet("connection refused"), @stopped]},
+            {Stub.closed(), [yet("connection refused"), @stopped]},
             {silent_from(0), [yet(@late), @stopped]},
             {silent_from(1), [yet(@late), @stopped]},
             {silent_from(2), [dropped(@late), yet(@late), @stopped]}
@@ -785,7 +877,7 @@ defmodule VennacorMetrics.SharedTest do
     hang_up = Stub.start(fn _, i, _ -> if i == 2, do: :hang_up, else: accept(i) end)
 
     for {server, message} <- [
-          {closed_port(), "could not store shared metrics before the stop: connection refused"},
+          {Stub.closed(), "could not store shared metrics before the stop: connection refused"},
           {hang_up, dropped(@failed)}
         ] do
       instance = start(server)
@@ -798,7 +890,7 @@ defmodule VennacorMetrics.SharedTest do
   end
 
   test "a sender that crashes says that values are kept" do
-    instance = start(closed_port())
+    instance = start(Stub.closed())
 
     logged =
       logged(fn ->

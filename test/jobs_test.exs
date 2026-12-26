@@ -256,10 +256,10 @@ defmodule VennacorMetrics.JobsPostgresTest do
       oban = ObanApp.start_oban(repo, prefix: @prefix, queues: [mail: 1])
       work(oban, unquote(action), max_attempts: unquote(attempts))
 
-      assert eventually(fn -> Enum.at(statuses(instance, inspect(oban)), 0) end) ==
-               ~s("#{unquote(status)}"} 1)
-
-      assert waits(instance) == [1.0]
+      eventually(fn ->
+        {statuses(instance, inspect(oban)), waits(instance)} ==
+          {[~s("#{unquote(status)}"} 1)], [1.0]}
+      end)
     end
   end
 

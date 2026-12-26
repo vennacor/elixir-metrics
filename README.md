@@ -69,7 +69,8 @@ VennacorMetrics.time(:send_seconds, [provider: "ses"], fn -> Mailer.deliver(mail
 
 Labels are a keyword list or a map, in any order. A value is anything that `to_string/1` can turn
 into text, and `nil` is an empty string. A histogram without `buckets` uses the default buckets,
-which the setting `default_buckets` changes.
+which the setting `default_buckets` changes. The buckets of a local histogram must differ within ten
+decimals, because `prometheus` writes no more.
 
 Keep label values few. A user id or a full URL makes a new series each time, and local metrics have
 no series limit. Label values are cut to 200 characters, and bytes that are not valid UTF-8 become `?`.
@@ -113,7 +114,8 @@ VennacorMetrics.observe(:order_seconds, 0.2, status: "paid")
 that uses the same Redis serves them.
 
 It needs Redis 6 or newer, or Valkey. In the address, write special characters in the user name or
-password as in any URL, such as `%40` for `@`.
+password as in any URL, such as `%40` for `@`. A user name without a password logs in with an empty
+one.
 
 `shared` needs its own `namespace`, which may be empty, and its own `default_labels`. Those outside
 it are only for local metrics. To add up with another app, these must be the same in both:
@@ -163,8 +165,9 @@ an hour. They never contain the address, user name or password. The one exceptio
 comes from Redix, the Redis client: if a server sends a corrupt reply, Redix may log its host and
 port, but never the password.
 
-Redix also emits telemetry events of its own. They contain the commands, label values included, for any
-handler that your app attaches to them.
+Redix also emits telemetry events of its own. They contain the commands, label values included, for
+any handler that your app attaches to them. Such a handler runs while the values are being sent. If
+it is slow, `VennacorMetrics.flush/0` and a stop can end before the values are stored.
 
 ### Redis permissions
 
@@ -416,9 +419,10 @@ both. This is the default one:
 {VennacorMetrics, namespace: "mailer", registry: :default, metrics: Mailer.Metrics.all()}
 ```
 
-The start fails if the registry already has a metric with the name of one of yours. Those names must
-also stay free later. If other code takes one while the library restarts after a crash, the restart
-fails too, and the failure reaches your app's supervisor.
+The start fails if the registry already has a metric with the name of one of yours, or of one that
+`vm_metrics` adds. The `_bucket`, `_count` and `_sum` series of histograms and summaries count as
+names too. Those names must also stay free later. If other code takes one while the library restarts
+after a crash, the restart fails too, and the failure reaches your app's supervisor.
 
 With `vm_metrics`, a registry that already has the Erlang VM metrics keeps its own.
 

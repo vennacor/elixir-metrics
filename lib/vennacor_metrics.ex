@@ -225,15 +225,23 @@ defmodule VennacorMetrics do
   defp keep(config, metric, operation, value, label_values) do
     case Fake.find(config.instance) do
       nil when metric.shared -> share(config, metric, value, label_values)
-      nil -> Local.record(config.registry, metric, operation, value, label_values)
+      nil -> keep_local(config, metric, operation, value, label_values)
       fake -> Fake.record(fake, operation, metric, value, label_values)
+    end
+  end
+
+  # Turning the labels into text runs code of the app, and the library can start again meanwhile.
+  defp keep_local(%{id: id} = config, metric, operation, value, label_values) do
+    case Instance.config(config.instance) do
+      %{id: ^id} -> Local.record(config.registry, metric, operation, value, label_values)
+      _ -> :error
     end
   end
 
   defp share(%{shared: %{send: false}}, _metric, _value, _label_values), do: :ok
 
   defp share(config, metric, value, label_values),
-    do: Buffer.add(config.instance, metric, value, label_values)
+    do: Buffer.add(config, metric, value, label_values)
 
   defp find(config, name) when is_atom(name) or is_binary(name) do
     name = to_string(name)

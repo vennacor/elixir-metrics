@@ -103,6 +103,10 @@ defmodule VennacorMetrics.Shared.Sender do
           state = %{state | connection: connection, problem: nil}
           send_groups(rest, state, Enum.reverse(refused, messages))
 
+        {:unsent, problem} ->
+          Buffer.settle(state.instance, {:unsent, totals})
+          stop(state, problem, unsent(state, problem) ++ messages)
+
         {:error, problem} ->
           Buffer.settle(state.instance, nil)
           kept = if rest == [] or state.last, do: [], else: [not_yet(problem)]

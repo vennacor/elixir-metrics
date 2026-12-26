@@ -70,10 +70,10 @@ defmodule VennacorMetrics.ConnectionCase do
          {:ok, outcomes} <- Connection.write(connection, entries, 1_700_000_000, deadline) do
       {connection, outcomes}
     else
-      {:error, message} ->
+      {result, message} ->
         assert Process.whereis(settings.name) == nil
         refute_received {:EXIT, _, _}
-        {:error, message}
+        {result, message}
     end
   end
 

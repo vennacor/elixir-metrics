@@ -30,7 +30,7 @@ defmodule VennacorMetrics.Instance do
     metrics = local_metrics(config)
     collectors = if config.vm_metrics, do: Local.missing_vm_collectors(registry), else: []
 
-    case Local.taken_name(registry, collectors, Enum.map(metrics, & &1.full_name)) do
+    case Local.taken_name(registry, collectors, metrics) do
       nil ->
         config = Map.merge(config, %{collectors: collectors, owner: self()})
         :persistent_term.put({__MODULE__, instance}, config)
