@@ -17,6 +17,7 @@ export function browserMetrics({ enabled = false, synthetic = false, pages, url,
   if (enabled !== true || synthetic || !Array.isArray(pages) || !globalThis.document?.addEventListener) return off
 
   let current
+  let visibilityEpoch = 0
   let stopped = false
 
   async function send(page, ...fields) {
@@ -37,7 +38,8 @@ export function browserMetrics({ enabled = false, synthetic = false, pages, url,
 
   function visible() {
     if (document.visibilityState === "visible") return true
-    abandon()
+    visibilityEpoch++
+    if (current?.pending) abandon()
     return false
   }
 
@@ -56,13 +58,15 @@ export function browserMetrics({ enabled = false, synthetic = false, pages, url,
       },
 
       attempt(kind) {
-        if (!active() || !state.pending || !["join", "reconnect"].includes(kind)) return () => {}
+        if (!active() || !["join", "reconnect"].includes(kind)) return () => {}
+        const epoch = visibilityEpoch
         let done = false
         return outcome => {
-          if (done || !active() || !state.pending || !["success", "failure"].includes(outcome)) return
+          if (done || !active() || epoch !== visibilityEpoch) return
+          if (!["success", "failure"].includes(outcome)) return
           done = true
           send(page, kind, outcome)
-          if (outcome === "failure" && !failed) {
+          if (state.pending && outcome === "failure" && !failed) {
             failed = true
             send(page, "first_failure")
           }
@@ -71,7 +75,8 @@ export function browserMetrics({ enabled = false, synthetic = false, pages, url,
       },
 
       disconnect() {
-        if (!active()) return idle
+        if (current !== state) return idle
+        if (!visible()) return state.pending ? idle : handle
         if (state.pending) {
           if (timer === "ready" || !connected) return handle
           return interval(page, timer, start, failed)

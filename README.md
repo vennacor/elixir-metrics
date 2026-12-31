@@ -309,7 +309,8 @@ outage.ready() // when the recovered page is usable
 ```
 
 Capture the handle for each render and a fresh completion function for each
-attempt. Call it with `"failure"` or `"success"`. Use the handle returned by
+attempt. Attempts still count after readiness on the current visible page.
+Call each completion function with `"failure"` or `"success"`. Use the handle returned by
 each disconnect for subsequent callbacks. Repeated disconnects before a
 ready render keep the original start. A successful reconnect permits recovery
 on the next explicit ready render. Transport success alone ends neither timer.
@@ -318,7 +319,8 @@ Local histograms `browser_ready_seconds` and `browser_recovery_seconds` use
 the page label. `browser_transport_attempts_total` adds kind and outcome.
 `browser_events_total` adds the event name, one of `disconnect`,
 `first_failure` (once per pending interval) or `abandoned`. Hiding or replacing
-a page abandons a pending interval. Start again on a new visible navigation.
+a page abandons a pending interval. A ready page can still measure a new
+outage after the tab becomes visible again. Attempts spanning a hide are ignored.
 Hidden and synthetic visits send nothing. Missing clocks and failed requests
 can lose observations. Sending is asynchronous with no retries or Redis.
 

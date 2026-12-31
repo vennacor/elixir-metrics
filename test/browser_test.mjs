@@ -27,6 +27,23 @@ test("a failed join does not restart navigation and only a ready render complete
   assert.deepEqual(sent.slice(3), ["home\nready\n80"])
 })
 
+test("attempts on the current page can finish or start after readiness", () => {
+  const page = browserMetrics(options).start("home")
+  const joined = page.attempt("join")
+  page.ready()
+  joined("success")
+  joined("success")
+  page.attempt("join")("failure")
+  const stale = page.attempt("join")
+  const outage = page.disconnect()
+  stale("failure")
+  outage.attempt("reconnect")("failure")
+  assert.deepEqual(sent, [
+    "home\nready\n0", "home\njoin\nsuccess", "home\njoin\nfailure",
+    "home\ndisconnect", "home\nreconnect\nfailure", "home\nfirst_failure",
+  ])
+})
+
 test("each outage keeps its original start and ignores older callbacks", () => {
   const page = browserMetrics(options).start("home")
   page.ready()
@@ -69,6 +86,29 @@ test("replacement abandons once and late completions cannot finish another visit
   a.ready()
   b.ready()
   assert.deepEqual(sent, ["home\nabandoned", "list\nready\n0"])
+})
+
+test("a visible outage after a tab switch still belongs to the ready page", () => {
+  let page = browserMetrics(options).start("home")
+  page.ready()
+  const late = page.attempt("join")
+  document.visibilityState = "hidden"
+  document.dispatchEvent(new Event("visibilitychange"))
+  page = page.disconnect()
+  page.attempt("join")("failure")
+  document.visibilityState = "visible"
+  document.dispatchEvent(new Event("visibilitychange"))
+  late("success")
+  time = 1000
+  const outage = page.disconnect()
+  outage.attempt("reconnect")("failure")
+  outage.attempt("reconnect")("success")
+  time = 3000
+  outage.ready()
+  assert.deepEqual(sent, [
+    "home\nready\n0", "home\ndisconnect", "home\nreconnect\nfailure",
+    "home\nfirst_failure", "home\nreconnect\nsuccess", "home\nrecovery\n2000",
+  ])
 })
 
 test("hide terminates both pending timers even before the visibility listener runs", () => {
