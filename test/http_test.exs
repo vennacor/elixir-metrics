@@ -18,36 +18,47 @@ defmodule VennacorMetrics.HttpTest do
   @form "content-type: application/x-www-form-urlencoded\r\n"
 
   @requests [
-    {"an answer", {"GET", "/users/1?a=b"}, {"GET", "/users/:id", 200}},
-    {"a missing page", {"GET", "/nope"}, {"GET", "unmatched", 404}},
-    {"a raise", {"GET", "/error"}, {"GET", "/error", 500}},
-    {"a Plug.BadRequestError", {"GET", "/bad-request"}, {"GET", "/bad-request", 400}},
+    {"a dozen bytes", {"GET", "/dozen/7"}, {"GET", "/dozen/:id", 200, "response"}},
+    {"no content", {"GET", "/empty"}, {"GET", "/empty", 204, "response"}},
+    {"a sent 500", {"GET", "/server-error"}, {"GET", "/server-error", 500, "response"}},
+    {"a raised timeout", {"GET", "/timeout"}, {"GET", "/timeout", 408, "timeout"}},
+    {"an exit timeout", {"GET", "/exit-timeout"}, {"GET", "/exit-timeout", 500, "timeout"}},
+    {"a pipeline raise", {"GET", "/closed/error"}, {"GET", "/closed/:id", 500, "error"}},
+    {"a HEAD error", {"HEAD", "/error"}, {"HEAD", "/error", 500, "error"}},
+    {"an answer", {"GET", "/users/1?a=b"}, {"GET", "/users/:id", 200, "response"}},
+    {"a missing page", {"GET", "/nope"}, {"GET", "unmatched", 404, "response"}},
+    {"a raise", {"GET", "/error"}, {"GET", "/error", 500, "error"}},
+    {"a Plug.BadRequestError", {"GET", "/bad-request"}, {"GET", "/bad-request", 400, "error"}},
     {"a raise before the router with a named status", {"GET", "/forbidden"},
-     {"GET", "unmatched", 403}},
-    {"a throw", {"GET", "/throw"}, {"GET", "/throw", 500}},
-    {"an exit", {"GET", "/exit"}, {"GET", "/exit", 500}},
-    {"unreadable JSON", {"PUT", "/users/1", @json, "{"}, {"PUT", "unmatched", 400}},
-    {"a raise after the answer", {"GET", "/late"}, {"GET", "/late", 200}},
-    {"a failing error page", {"GET", "/broken-page"}, {"GET", "/broken-page", 500}},
-    {"HEAD", {"HEAD", "/users/1"}, {"HEAD", "/users/:id", 200}},
-    {"an unknown method", {"BREW", "/any"}, {"OTHER", "/any", 200}},
-    {"a forward to a plug", {"GET", "/text/1"}, {"GET", "/text", 200}},
-    {"the root of a forward", {"GET", "/in"}, {"GET", "/in", 200}},
-    {"a forward", {"GET", "/in/deep/1"}, {"GET", "/in/deep/:id", 200}},
-    {"a forward in a forward", {"GET", "/in/deeper/1"}, {"GET", "/in/deeper/:id", 200}},
-    {"a missing page in a forward", {"GET", "/in/nope"}, {"GET", "unmatched", 404}},
+     {"GET", "unmatched", 403, "pre_route_error"}},
+    {"a throw", {"GET", "/throw"}, {"GET", "/throw", 500, "error"}},
+    {"an exit", {"GET", "/exit"}, {"GET", "/exit", 500, "error"}},
+    {"unreadable JSON", {"PUT", "/users/1", @json, "{"},
+     {"PUT", "unmatched", 400, "pre_route_error"}},
+    {"a raise after the answer", {"GET", "/late"}, {"GET", "/late", 200, "response"}},
+    {"a failing error page", {"GET", "/broken-page"}, {"GET", "/broken-page", 500, "error"}},
+    {"HEAD", {"HEAD", "/users/1"}, {"HEAD", "/users/:id", 200, "response"}},
+    {"an unknown method", {"BREW", "/any"}, {"OTHER", "/any", 200, "response"}},
+    {"a forward to a plug", {"GET", "/text/1"}, {"GET", "/text", 200, "response"}},
+    {"the root of a forward", {"GET", "/in"}, {"GET", "/in", 200, "response"}},
+    {"a forward", {"GET", "/in/deep/1"}, {"GET", "/in/deep/:id", 200, "response"}},
+    {"a forward in a forward", {"GET", "/in/deeper/1"},
+     {"GET", "/in/deeper/:id", 200, "response"}},
+    {"a missing page in a forward", {"GET", "/in/nope"}, {"GET", "unmatched", 404, "response"}},
     {"a missing page in the second forward", {"GET", "/in/deeper/1/2"},
-     {"GET", "unmatched", 404}},
+     {"GET", "unmatched", 404, "response"}},
     {"an overridden method", {"POST", "/users/1", @form, "_method=put"},
-     {"PUT", "/users/:id", 200}},
+     {"PUT", "/users/:id", 200, "response"}},
     {"a throw after an overridden method", {"POST", "/put-throw", @form, "_method=put"},
-     {"PUT", "/put-throw", 500}},
+     {"PUT", "/put-throw", 500, "error"}},
     {"an overridden method without a route", {"POST", "/nope", @form, "_method=put"},
-     {"PUT", "unmatched", 404}},
-    {"a halt before a forward", {"GET", "/closed-in/deep/1"}, {"GET", "unmatched", 403}},
-    {"a halt before the router", {"GET", "/halted"}, {"GET", "unmatched", 401}},
-    {"a halt in a pipeline", {"GET", "/closed/1"}, {"GET", "/closed/:id", 403}},
-    {"a path below an excepted one", {"GET", "/health/1"}, {"GET", "/health/:id", 200}}
+     {"PUT", "unmatched", 404, "response"}},
+    {"a halt before a forward", {"GET", "/closed-in/deep/1"},
+     {"GET", "unmatched", 403, "response"}},
+    {"a halt before the router", {"GET", "/halted"}, {"GET", "unmatched", 401, "response"}},
+    {"a halt in a pipeline", {"GET", "/closed/1"}, {"GET", "/closed/:id", 403, "response"}},
+    {"a path below an excepted one", {"GET", "/health/1"},
+     {"GET", "/health/:id", 200, "response"}}
   ]
 
   # The servers log failed requests after the test has its answer, when nothing captures it.
@@ -62,13 +73,33 @@ defmodule VennacorMetrics.HttpTest do
       @describetag server: server
 
       setup do
-        start(unquote(adapter), http_requests: [except: ["/health"]])
+        start(unquote(adapter),
+          http_requests: [except: ["/health"], outcomes: true, response_size: true]
+        )
       end
 
-      for {what, request, {method, route, status}} <- @requests do
+      for {what, request, {method, route, status, outcome}} <- @requests do
         test "#{what} is recorded once", %{instance: instance} do
           assert request(connect(), unquote(Macro.escape(request))) == unquote(status)
           assert_receive {:over, _}
+
+          assert_outcome(
+            instance,
+            unquote(method),
+            unquote(route),
+            unquote("#{div(status, 100)}xx"),
+            unquote(outcome)
+          )
+
+          text = VennacorMetrics.render(instance)
+
+          case {unquote(method), unquote(route), unquote(status)} do
+            {"HEAD", _, _} -> assert_size(text, 0)
+            {_, _, 204} -> assert_size(text, 0)
+            {_, "/dozen/:id", _} -> assert_size(text, 12)
+            {_, "/late", _} -> assert_size(text, 2)
+            _ -> :ok
+          end
 
           assert recorded(instance) == [
                    {unquote(method), unquote(route), unquote(to_string(status)), 1}
@@ -80,6 +111,8 @@ defmodule VennacorMetrics.HttpTest do
         request(connect(), {"GET", "/no-status"})
         assert_receive {:over, _}
         assert recorded(instance) == [{"GET", "unmatched", "", 1}]
+        assert_outcome(instance, "GET", "unmatched", "", "pre_route_error")
+        refute VennacorMetrics.render(instance) =~ "http_response_size_bytes_count"
       end
 
       test "scrapes and excepted paths are not recorded", %{instance: instance} do
@@ -91,6 +124,7 @@ defmodule VennacorMetrics.HttpTest do
         end
 
         assert recorded(instance) == []
+        refute VennacorMetrics.render(instance) =~ ~r/^http_/m
       end
 
       test "the time runs until the answer", %{instance: instance} do
@@ -118,6 +152,8 @@ defmodule VennacorMetrics.HttpTest do
 
         assert first == [{"GET", "/chunked", "200", 1}]
         assert recorded(instance) == first
+        assert_outcome(instance, "GET", "/chunked", "2xx", "response")
+        refute VennacorMetrics.render(instance) =~ "http_response_size_bytes_count"
       end
 
       test "requests on one connection are recorded one by one", %{instance: instance} do
@@ -147,6 +183,12 @@ defmodule VennacorMetrics.HttpTest do
         assert_receive {:over, _}
 
         assert time(instance, "/users/:id") <= seconds_since(start)
+        text = VennacorMetrics.render(instance)
+
+        assert text =~
+                 ~s(http_request_outcomes_total{method="GET",route="/users/:id",status_class="2xx",outcome="response"} 1\n)
+
+        assert_size(text, 2)
 
         assert recorded(instance) == [
                  {"GET", "/throw", "500", 1},
@@ -220,6 +262,8 @@ defmodule VennacorMetrics.HttpTest do
     get(build_conn(), "/health")
     text = VennacorMetrics.render(instance)
 
+    refute text =~ "http_request_outcomes_total"
+    refute text =~ "http_response_size_bytes"
     assert text =~ "# TYPE shop_http_request_duration_seconds histogram\n"
 
     assert text =~
@@ -227,6 +271,66 @@ defmodule VennacorMetrics.HttpTest do
 
     assert ~r/le="(.*)"/ |> Regex.scan(text, capture: :all_but_first) |> List.flatten() ==
              ~w[0.005 0.01 0.025 0.05 0.075 0.1 0.25 0.5 0.75 1 2 2.5 5 7.5 10 +Inf]
+  end
+
+  test "only latency uses the replacement buckets and IDs share a series" do
+    %{instance: instance} = start_app(http_requests: [buckets: [0.123, 3], response_size: true])
+    get(build_conn(), "/dozen/1")
+    get(build_conn(), "/dozen/2")
+    text = VennacorMetrics.render(instance)
+    refute text =~ "http_request_outcomes_total"
+
+    assert text =~
+             ~s(http_response_size_bytes_sum{method="GET",route="/dozen/:id",status="200"} 24\n)
+
+    assert text =~
+             ~s(http_response_size_bytes_count{method="GET",route="/dozen/:id",status="200"} 2\n)
+
+    assert buckets(text, "http_request_duration_seconds") == ~w[0.123 3 +Inf]
+
+    assert buckets(text, "http_response_size_bytes") ==
+             ~w[100 400 1600 6400 25600 102400 409600 1638400 6553600 26214400 104857600 +Inf]
+  end
+
+  test "a pre-route timeout without a status consumes the request before a late stop" do
+    instance = Instances.start(http_requests: [outcomes: true, response_size: true])
+    conn = build_conn()
+    :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+
+    :telemetry.execute([:phoenix, :error_rendered], %{}, %{
+      conn: conn,
+      status: nil,
+      reason: :timeout
+    })
+
+    :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{
+      conn: Plug.Conn.resp(conn, 200, "late")
+    })
+
+    assert_outcome(instance, "GET", "unmatched", "", "timeout")
+    refute VennacorMetrics.render(instance) =~ "http_response_size_bytes_count"
+  end
+
+  test "a response without a body available needs one valid declared length" do
+    instance = Instances.start(http_requests: [response_size: true])
+
+    for values <- [["-1"], ["12x"], ["12", "12"], ["12"]] do
+      conn = %{
+        build_conn()
+        | status: 200,
+          resp_headers: Enum.map(values, &{"content-length", &1})
+      }
+
+      :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+      :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
+    end
+
+    assert_size(VennacorMetrics.render(instance), 12)
+  end
+
+  defp buckets(text, name) do
+    Regex.scan(~r/^#{name}_bucket{.*le="([^"]+)"/m, text, capture: :all_but_first)
+    |> List.flatten()
   end
 
   test "measures nothing unless asked" do
@@ -280,10 +384,13 @@ defmodule VennacorMetrics.HttpTest do
   defp request(socket, request) do
     with :ok <- send_request(socket, request),
          {:ok, "HTTP/1.1 " <> <<status::binary-size(3), rest::binary>>} <- read_head(socket, "") do
-      [_, length] = Regex.run(~r/content-length: (\d+)/i, rest)
-      [_, body] = String.split(rest, "\r\n\r\n", parts: 2)
-      missing = String.to_integer(length) - byte_size(body)
-      if missing > 0 and elem(request, 0) != "HEAD", do: {:ok, _} = :gen_tcp.recv(socket, missing)
+      unless status == "204" or elem(request, 0) == "HEAD" do
+        [_, length] = Regex.run(~r/content-length: (\d+)/i, rest)
+        [_, body] = String.split(rest, "\r\n\r\n", parts: 2)
+        missing = String.to_integer(length) - byte_size(body)
+        if missing > 0, do: {:ok, _} = :gen_tcp.recv(socket, missing)
+      end
+
       String.to_integer(status)
     end
   end
@@ -318,8 +425,30 @@ defmodule VennacorMetrics.HttpTest do
     |> Enum.sort()
   end
 
+  defp assert_outcome(instance, method, route, class, outcome) do
+    lines = String.split(VennacorMetrics.render(instance), "\n")
+
+    assert Enum.filter(lines, &String.starts_with?(&1, "http_request_outcomes_total{")) == [
+             ~s(http_request_outcomes_total{method="#{method}",route="#{route}",status_class="#{class}",outcome="#{outcome}"} 1)
+           ]
+  end
+
+  defp assert_size(text, bytes) do
+    assert Regex.scan(~r/^http_response_size_bytes_count{.*} (.*)$/m, text,
+             capture: :all_but_first
+           ) == [["1"]]
+
+    assert Regex.scan(~r/^http_response_size_bytes_sum{.*} (.*)$/m, text, capture: :all_but_first) ==
+             [[to_string(bytes)]]
+  end
+
   defp time(instance, route) do
-    [_, sum] = Regex.run(~r/_sum{.*route="#{route}".*} (.*)/, VennacorMetrics.render(instance))
+    [_, sum] =
+      Regex.run(
+        ~r/http_request_duration_seconds_sum{.*route="#{route}".*} (.*)/,
+        VennacorMetrics.render(instance)
+      )
+
     {seconds, ""} = Float.parse(sum)
     seconds
   end
