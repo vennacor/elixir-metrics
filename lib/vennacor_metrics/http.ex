@@ -156,6 +156,9 @@ defmodule VennacorMetrics.Http do
   defp failure(%{__struct__: Plug.Conn.WrapperError, reason: reason}, request),
     do: failure(reason, request)
 
+  defp failure(%{__struct__: Plug.Parsers.ParseError, exception: reason}, request),
+    do: failure(reason, request)
+
   defp failure(%{__struct__: Phoenix.Router.NoRouteError}, _request), do: "response"
   defp failure(%{__struct__: Plug.TimeoutError}, _request), do: "timeout"
 

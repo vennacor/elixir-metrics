@@ -292,6 +292,21 @@ defmodule VennacorMetrics.HttpTest do
              ~w[100 400 1600 6400 25600 102400 409600 1638400 6553600 26214400 104857600 +Inf]
   end
 
+  test "a multipart parser error preserves the explicit body read timeout" do
+    instance = Instances.start(http_requests: [outcomes: true])
+    conn = Plug.Test.conn(:post, "/upload")
+    reason = %Plug.Parsers.ParseError{exception: %Bandit.HTTPError{plug_status: :request_timeout}}
+    :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+
+    :telemetry.execute([:phoenix, :error_rendered], %{}, %{
+      conn: conn,
+      status: Plug.Exception.status(reason),
+      reason: reason
+    })
+
+    assert_outcome(instance, "POST", "unmatched", "4xx", "timeout")
+  end
+
   test "a pre-route timeout without a status consumes the request before a late stop" do
     instance = Instances.start(http_requests: [outcomes: true, response_size: true])
     conn = build_conn()
