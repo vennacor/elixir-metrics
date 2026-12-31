@@ -33,33 +33,43 @@ defmodule VennacorMetrics.Listener do
   @impl true
   def init({instance, options}) do
     Process.flag(:trap_exit, true)
-    {pid, status} = open(instance, options)
-    {:ok, {instance, options, pid, status}}
+    {:ok, {instance, options, open(instance, options)}}
   end
 
   @impl true
-  def handle_call(:status, _from, {_, _, _, status} = state), do: {:reply, status, state}
+  def handle_call(:status, _from, {_, _, server} = state), do: {:reply, status(server), state}
 
-  def handle_call(:restart, _from, {instance, options, pid, _}) do
-    stop(pid)
-    {pid, status} = open(instance, options)
-    {:reply, status, {instance, options, pid, status}}
+  def handle_call(:restart, _from, {instance, options, server}) do
+    stop(server)
+    server = open(instance, options)
+    {:reply, status(server), {instance, options, server}}
   end
 
   @impl true
-  def handle_info({:EXIT, pid, _}, {instance, options, pid, _}),
-    do: {:noreply, {instance, options, nil, failed(instance, :server_stopped)}}
+  def handle_info({:EXIT, pid, _}, {instance, options, {:ok, pid}}),
+    do: {:noreply, {instance, options, failed(instance, :server_stopped)}}
 
   def handle_info({:EXIT, _, _}, state), do: {:noreply, state}
 
   @impl true
-  def terminate(_, {_, _, pid, _}), do: stop(pid)
+  def terminate(_, {_, _, server}), do: stop(server)
+
+  defp status({:ok, pid}) do
+    case ThousandIsland.listener_info(pid) do
+      {:ok, _} = bound -> bound
+      :error -> {:error, :server_unavailable}
+    end
+  catch
+    :exit, _ -> {:error, :server_unavailable}
+  end
+
+  defp status({:error, _} = failure), do: failure
 
   defp name(instance), do: Module.concat(instance, MetricsListener)
 
-  defp stop(nil), do: :ok
+  defp stop({:error, _}), do: :ok
 
-  defp stop(pid) do
+  defp stop({:ok, pid}) do
     Supervisor.stop(pid)
   catch
     :exit, {reason, _} when reason in [:noproc, :normal, :shutdown, :killed] -> :ok
@@ -68,17 +78,17 @@ defmodule VennacorMetrics.Listener do
   defp open(instance, options) do
     with {:ok, {address, port, path}} <- check(options),
          :ok <- dependencies(),
-         {:ok, pid} <- start_server(instance, address, port, path) do
-      case ThousandIsland.listener_info(pid) do
-        {:ok, {^address, _} = bound} ->
-          {pid, {:ok, bound}}
+         {:ok, _} = server <- start_server(instance, address, port, path) do
+      case status(server) do
+        {:ok, {^address, _}} ->
+          server
 
         _ ->
-          stop(pid)
-          {nil, failed(instance, :bind_failed)}
+          stop(server)
+          failed(instance, :bind_failed)
       end
     else
-      {:error, reason} -> {nil, failed(instance, reason)}
+      {:error, reason} -> failed(instance, reason)
     end
   end
 

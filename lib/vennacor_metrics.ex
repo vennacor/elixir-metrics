@@ -40,14 +40,16 @@ defmodule VennacorMetrics do
     * `:jobs` - `true` measures the jobs of Oban.
     * `:queue_sizes` - `[queues: [:mail]]` measures how many jobs are in these queues of Oban,
       and `oban: MyApp.Oban` names another instance. A list of such lists measures several.
+    * `:listener` - private HTTP scrape settings `:ip`, `:port`, and optional `:path`.
+      Disabled by default. See the README for the allowed addresses and required dependencies.
   """
 
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Instance
+  alias VennacorMetrics.Listener
   alias VennacorMetrics.Local
   alias VennacorMetrics.Metric
   alias VennacorMetrics.QueueSizes
-  alias VennacorMetrics.Listener
   alias VennacorMetrics.Report
   alias VennacorMetrics.Settings
   alias VennacorMetrics.Shared.Buffer

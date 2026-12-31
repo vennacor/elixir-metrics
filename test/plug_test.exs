@@ -111,6 +111,30 @@ defmodule VennacorMetrics.PlugTest do
     assert {503, ""} = request(first_port, "GET", "/private/metrics")
   end
 
+  test "status tracks a suspended listener and its replacement socket" do
+    instance = listener(1)
+    ip = {127, 0, 0, 1}
+    assert {:ok, {^ip, old_port}} = VennacorMetrics.listener_status(instance)
+
+    {_, owner, _, _} =
+      List.keyfind(Supervisor.which_children(instance), VennacorMetrics.Listener, 0)
+
+    {^instance, _, {:ok, server}} = :sys.get_state(owner)
+    :ok = ThousandIsland.suspend(server)
+    assert {:error, :server_unavailable} = VennacorMetrics.listener_status(instance)
+    {:ok, socket} = :gen_tcp.listen(old_port, ip: ip, reuseaddr: true)
+
+    try do
+      :ok = ThousandIsland.resume(server)
+      assert {:ok, {^ip, new_port}} = VennacorMetrics.listener_status(instance)
+      assert new_port != old_port
+      assert {200, text} = request(new_port, "GET", "/metrics")
+      assert text =~ "hits_total 1\n"
+    after
+      :gen_tcp.close(socket)
+    end
+  end
+
   test "an occupied port only retries on explicit listener restart" do
     ip = {127, 0, 0, 1}
     {:ok, socket} = :gen_tcp.listen(0, ip: ip, reuseaddr: true)
