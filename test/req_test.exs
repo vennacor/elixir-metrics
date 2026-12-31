@@ -229,4 +229,62 @@ defmodule VennacorMetrics.ReqTest do
     assert text =~ ~s(retries_total{host="127.0.0.1",method="GET",operation="list"} 1)
     refute text =~ "connection_failures_total{"
   end
+
+  test "the final transport error overrides the adapter response", ctx do
+    timeout = %Req.TransportError{reason: :timeout}
+
+    client =
+      Req.Request.append_response_steps(ctx.client,
+        timeout: fn {request, _} -> Req.Request.halt(request, timeout) end
+      )
+
+    assert Req.request(client, url: "/page") == {:error, timeout}
+    assert Client.request(client, url: "/page") == {:error, timeout}
+    text = metrics(ctx)
+    assert text =~ ~s(outcome="200"} 1)
+    assert text =~ ~s(connection_failures_total{host="127.0.0.1",method="GET"} 1)
+    refute text =~ "seconds_count{"
+    refute text =~ ~s(outcome="timeout")
+  end
+
+  test "an error step can return a successful response", ctx do
+    client =
+      Req.Request.append_error_steps(ctx.client,
+        recover: fn {request, _} -> Req.Request.halt(request, Req.Response.new(status: 204)) end
+      )
+
+    options = [url: "/page", retry: false, plug: &Req.Test.transport_error(&1, :timeout)]
+    assert {:ok, %{status: 204}} = Client.request(client, options)
+    text = metrics(ctx)
+    assert text =~ ~s(outcome="timeout"} 1)
+    assert text =~ ~s(seconds_count{host="127.0.0.1",method="GET",status="204"} 1)
+    refute text =~ "connection_failures_total{"
+  end
+
+  test "a failed retry setup leaves only the first attempt", ctx do
+    client =
+      Req.Request.append_request_steps(ctx.client,
+        setup: fn request ->
+          if request.private[:req_retry_count], do: raise("setup failed")
+          request
+        end
+      )
+
+    assert_raise RuntimeError, "setup failed", fn -> Client.request(client, url: "/retry") end
+    text = metrics(ctx)
+    assert text =~ ~s(outcome="503"} 1)
+    refute text =~ "seconds_count{"
+    refute text =~ "retries_total{"
+  end
+
+  test "an OS timeout is a timeout", ctx do
+    assert {:error, %Req.TransportError{reason: :etimedout}} =
+             Client.request(ctx.client,
+               url: "/page",
+               retry: false,
+               plug: &Req.Test.transport_error(&1, :etimedout)
+             )
+
+    assert metrics(ctx) =~ ~s(outcome="timeout"} 1)
+  end
 end

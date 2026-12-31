@@ -58,7 +58,14 @@ if Code.ensure_loaded?(Req.Request) do
       ref = make_ref()
 
       request =
-        Req.Request.append_request_steps(request,
+        request
+        |> Req.Request.prepend_request_steps(
+          vennacor_metrics_reset: fn req ->
+            if state = Process.get(ref), do: Process.put(ref, %{state | result: nil})
+            req
+          end
+        )
+        |> Req.Request.append_request_steps(
           vennacor_metrics: fn req ->
             req = Req.Request.put_private(req, __MODULE__, {ref, config, req.adapter})
             %{req | adapter: __MODULE__}
@@ -66,10 +73,10 @@ if Code.ensure_loaded?(Req.Request) do
         )
 
       try do
-        result = Req.request(request)
+        {_, final} = result = Req.request(request)
 
-        with {:ok, response} <- result do
-          finish(Process.delete(ref), config, start, response.status)
+        if outcome = logical(final) do
+          finish(Process.delete(ref), config, start, outcome)
         end
 
         result
@@ -97,8 +104,6 @@ if Code.ensure_loaded?(Req.Request) do
       if retries > state.retries do
         record(config, :inc, @retries, 1, state.original ++ [operation: state.operation])
       end
-
-      Process.put(ref, %{state | retries: retries, result: nil})
 
       {next, result} =
         if is_function(adapter, 1), do: adapter.(request), else: adapter.run(request)
@@ -162,7 +167,10 @@ if Code.ensure_loaded?(Req.Request) do
     end
 
     defp outcome(%Req.Response{status: status}, _), do: status
-    defp outcome(%{reason: reason}, _) when reason in [:timeout, :request_timeout], do: "timeout"
+
+    defp outcome(%{reason: reason}, _) when reason in [:timeout, :request_timeout, :etimedout],
+      do: "timeout"
+
     defp outcome(_, _), do: "transport_error"
 
     defp classify(nil, _), do: nil

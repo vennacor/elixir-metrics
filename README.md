@@ -302,7 +302,8 @@ become `other`. Without a callback the operation is empty. Keep both lists small
 static. Only attempts and retries carry the operation.
 
 Measurement requires the adapter to run in the caller. Short circuits and attempts
-that raise before returning have no attempt sample. If response processing fails
+that raise before returning have no attempt sample. For example, a Finch pool checkout
+timeout that raises produces no sample. If response processing fails
 after an HTTP response, its status still contributes to duration. With `into: :self`
 the clock stops when Req returns, before the caller reads the stream.
 
