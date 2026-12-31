@@ -38,10 +38,13 @@ defmodule VennacorMetrics do
     * `:http_requests` - `true` measures the requests of a Phoenix app, and
       `[except: ["/health"]]` leaves out some paths.
     * `:jobs` - `true` measures the jobs of Oban.
+    * `:diagnostics` - enable local collection health and lost write counts.
+    * `:samplers` - named lists of gauges for `sample/2`.
     * `:queue_sizes` - `[queues: [:mail]]` measures how many jobs are in these queues of Oban,
       and `oban: MyApp.Oban` names another instance. A list of such lists measures several.
   """
 
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Instance
   alias VennacorMetrics.Local
@@ -92,6 +95,10 @@ defmodule VennacorMetrics do
       end
     end
   end
+
+  @doc "Publishes a complete map of configured gauge values, keeping the last sample on failure."
+  @spec sample(atom(), (-> map() | :error)) :: :ok | :error
+  def sample(name, read), do: Diagnostics.sample(__MODULE__, name, read)
 
   @doc "Adds 1 to a counter or gauge."
   @spec inc(name()) :: :ok
@@ -207,8 +214,12 @@ defmodule VennacorMetrics do
          :ok <- keep(config, metric, operation, value, label_values) do
       :ok
     else
-      {:error, message} -> mistake(config, message, mistakes)
-      :error -> not_running()
+      {:error, message} ->
+        mistake(config, message, mistakes)
+
+      :error ->
+        Diagnostics.drop(config, "partial_write")
+        not_running()
     end
   end
 
@@ -216,9 +227,15 @@ defmodule VennacorMetrics do
   @spec mistake(map(), String.t(), :report | nil) :: :ok
   def mistake(config, message, mistakes) do
     case {Fake.find(config.instance), mistakes} do
-      {nil, _} -> Report.mistake(%{mistakes: mistakes || config.mistakes}, message)
-      {_fake, nil} -> Report.mistake(%{mistakes: :raise}, message)
-      {fake, :report} -> Fake.add_mistake(fake, message)
+      {nil, _} ->
+        Diagnostics.drop(config, "invalid")
+        Report.mistake(%{mistakes: mistakes || config.mistakes}, message)
+
+      {_fake, nil} ->
+        Report.mistake(%{mistakes: :raise}, message)
+
+      {fake, :report} ->
+        Fake.add_mistake(fake, message)
     end
   end
 

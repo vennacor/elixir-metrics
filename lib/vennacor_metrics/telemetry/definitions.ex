@@ -136,5 +136,5 @@ defmodule VennacorMetrics.Telemetry.Definitions do
   defp operation(_counter_or_sum), do: :inc
 
   defp lost(instance, name, reason),
-    do: Telemetry.report(instance, "telemetry metric [#{name}] lost a value: #{reason}")
+    do: Telemetry.lost(instance, "telemetry metric [#{name}] lost a value: #{reason}", "invalid")
 end

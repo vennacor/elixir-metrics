@@ -359,6 +359,71 @@ defmodule VennacorMetrics.JobsPostgresTest do
     assert Enum.uniq(Map.values(ages(instance))) == [0.0]
   end
 
+  test "publishes complete snapshots independently on two targets", %{repo: repo} do
+    ObanApp.start_oban(repo, name: Oban, prefix: @prefix, queues: [])
+    ObanApp.start_oban(repo, name: MyApp.Oban, prefix: @other_prefix, queues: [])
+
+    options = [
+      diagnostics: true,
+      queue_sizes: [
+        [queues: [:mail]],
+        [oban: MyApp.Oban, queues: [:mail]],
+        [oban: Missing.Oban, queues: [:mail]]
+      ]
+    ]
+
+    one = Instances.start(options)
+    two = Instances.start(options)
+
+    sample = fn instance, time ->
+      for setting <- VennacorMetrics.Instance.config(instance).queue_sizes do
+        QueueSizes.measure(instance, setting, fn -> time end)
+      end
+    end
+
+    up = "queue_backlog_sample_up"
+    last = "metrics_collect_last_success_timestamp_seconds"
+    failures = "metrics_collect_failures_total"
+    assert lines(one, up) == []
+    assert lines(one, last) == []
+    assert sizes(one) == %{}
+    for _ <- 1..3, do: ObanApp.insert(repo, @prefix, "mail", "available", 1)
+    assert sample.(one, 105) == [:ok, :ok, :error]
+    assert sizes(one)[{"oban", "mail", "pending"}] == 3
+    assert ~s({connection="Missing.Oban",queue="mail"} 0) in lines(one, up)
+    assert ~s({gauge="queue_sizes:Missing.Oban"} 1) in lines(one, failures)
+    before = ages(one)
+    ObanApp.sql(repo, ~s(ALTER TABLE "#{@prefix}".oban_jobs RENAME TO gone))
+
+    try do
+      assert sample.(one, 115) == [:error, :ok, :error]
+    after
+      ObanApp.sql(repo, ~s(ALTER TABLE "#{@prefix}".gone RENAME TO oban_jobs))
+    end
+
+    assert sizes(one)[{"oban", "mail", "pending"}] == 3
+    assert ages(one) == before
+    assert ~s({connection="oban",queue="mail"} 0) in lines(one, up)
+    assert ~s({gauge="queue_sizes:oban"} 1) in lines(one, failures)
+
+    assert Enum.sort(lines(one, last)) == [
+             ~s({gauge="queue_sizes:MyApp.Oban"} 115),
+             ~s({gauge="queue_sizes:oban"} 105)
+           ]
+
+    ObanApp.sql(repo, ~s(TRUNCATE "#{@prefix}".oban_jobs))
+    assert sample.(two, 120) == [:ok, :ok, :error]
+    assert sizes(two)[{"oban", "mail", "pending"}] == 0
+    assert ~s({gauge="queue_sizes:oban"} 120) in lines(two, last)
+    assert ~s({connection="oban",queue="mail"} 1) in lines(two, up)
+    assert sizes(one)[{"oban", "mail", "pending"}] == 3
+    assert sample.(one, 135) == [:ok, :ok, :error]
+    assert ~s({gauge="queue_sizes:oban"} 135) in lines(one, last)
+    assert ~s({connection="oban",queue="mail"} 1) in lines(one, up)
+    assert sizes(one)[{"oban", "mail", "pending"}] == 0
+    assert Enum.all?(lines(one, "metrics_dropped_writes_total"), &String.ends_with?(&1, " 0"))
+  end
+
   test "measures by itself after a second", %{repo: repo} do
     ObanApp.start_oban(repo, name: Oban, prefix: @prefix, queues: [])
     instance = start_sizes(queues: [:mail])

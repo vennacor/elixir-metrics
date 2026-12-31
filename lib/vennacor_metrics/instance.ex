@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Instance do
   @moduledoc false
   use GenServer
 
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
   alias VennacorMetrics.Local
@@ -30,9 +31,11 @@ defmodule VennacorMetrics.Instance do
     metrics = local_metrics(config)
     collectors = if config.vm_metrics, do: Local.missing_vm_collectors(registry), else: []
 
-    case Local.taken_name(registry, collectors, metrics) do
+    case Local.taken_name(registry, collectors, metrics ++ Map.values(config.collected)) do
       nil ->
-        config = Map.merge(config, %{collectors: collectors, owner: self()})
+        table = if config.diagnostics, do: Diagnostics.register(config)
+        collectors = if table, do: [Diagnostics | collectors], else: collectors
+        config = Map.merge(config, %{collectors: collectors, owner: self(), table: table})
         :persistent_term.put({__MODULE__, instance}, config)
         Local.register(registry, metrics, collectors)
         Telemetry.Definitions.attach(instance, config.telemetry)

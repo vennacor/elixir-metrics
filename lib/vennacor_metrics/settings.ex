@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Settings do
   @moduledoc false
 
   alias VennacorMetrics.Definition
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
   alias VennacorMetrics.Metric
@@ -22,6 +23,8 @@ defmodule VennacorMetrics.Settings do
     :telemetry,
     :http_requests,
     :jobs,
+    :diagnostics,
+    :samplers,
     :queue_sizes
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
@@ -60,10 +63,77 @@ defmodule VennacorMetrics.Settings do
 
     queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
 
+    diagnostics = Keyword.get(options, :diagnostics, false)
+    ensure(is_boolean(diagnostics), "diagnostics must be true or false")
+    samplers = Keyword.get(options, :samplers, [])
+
+    ensure(
+      Keyword.keyword?(samplers) and (diagnostics or samplers == []),
+      "samplers require diagnostics and a keyword list"
+    )
+
+    ensure(Enum.uniq_by(samplers, &elem(&1, 0)) == samplers, "duplicate sampler")
+
+    samplers =
+      Map.new(samplers, fn {key, definitions} ->
+        name = to_string(key)
+
+        ensure(
+          name != "" and Text.clean(name) == name and
+            not String.starts_with?(name, "queue_sizes:"),
+          "invalid sampler name"
+        )
+
+        ensure(proper_list?(definitions) and definitions != [], "each sampler needs gauges")
+        {key, definitions}
+      end)
+
+    queue_sizes = if diagnostics && queue_sizes, do: connections(queue_sizes), else: queue_sizes
+    queues = if queue_sizes, do: QueueSizes.definitions(), else: []
+
+    collected =
+      if diagnostics do
+        definitions =
+          Diagnostics.definitions(queue_sizes) ++ queues ++ Enum.concat(Map.values(samplers))
+
+        result = metrics(Keyword.put(options, :metrics, []), definitions, nil, [])
+        ensure(map_size(result) == length(definitions), "duplicate collected metric")
+        result
+      else
+        %{}
+      end
+
+    samplers =
+      Map.new(samplers, fn {key, definitions} ->
+        {key,
+         Map.new(definitions, fn definition ->
+           name = to_string(definition.name)
+
+           ensure(
+             match?(%{kind: :gauge, labels: []}, collected[name]),
+             "samplers need gauges without labels"
+           )
+
+           {definition.name, name}
+         end)}
+      end)
+
     built_in =
       if(http_requests, do: [Http.definition()], else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
-        if(queue_sizes, do: QueueSizes.definitions(), else: [])
+        if(diagnostics, do: [], else: queues)
+
+    metrics = metrics(options, built_in, shared, Definitions.convert(telemetry))
+
+    for {name, metric} <- metrics, diagnostics do
+      ensure(
+        not Map.has_key?(collected, name) and
+          not Enum.any?(Map.values(collected), &same_name?(&1, metric)),
+        "metric [#{name}] belongs to a collector"
+      )
+    end
+
+    if diagnostics, do: check_series(Map.merge(metrics, collected))
 
     %{
       id: make_ref(),
@@ -76,7 +146,10 @@ defmodule VennacorMetrics.Settings do
       http_requests: http_requests,
       jobs: jobs,
       queue_sizes: queue_sizes,
-      metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))
+      metrics: metrics,
+      diagnostics: diagnostics,
+      collected: collected,
+      samplers: samplers
     }
   end
 
@@ -94,6 +167,20 @@ defmodule VennacorMetrics.Settings do
 
   defp http_requests(_other),
     do: invalid("http_requests must be true, false or [except: [path]]")
+
+  defp connections(settings) do
+    settings =
+      Enum.map(settings, fn setting ->
+        connection = Jobs.connection(setting.oban)
+        name = "queue_sizes:" <> connection
+        ensure(Text.clean(name) == name, "invalid queue collector name")
+        ensure(Enum.all?(setting.queues, &(Text.clean(&1) == &1)), "invalid queue label")
+        Map.put(setting, :connection, connection)
+      end)
+
+    ensure(Enum.uniq_by(settings, & &1.connection) == settings, "duplicate queue connection")
+    settings
+  end
 
   defp queue_sizes(nil), do: nil
 

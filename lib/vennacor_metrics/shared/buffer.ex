@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Shared.Buffer do
   @moduledoc false
   use GenServer
 
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Metric
   alias VennacorMetrics.Report
   alias VennacorMetrics.Shared
@@ -68,7 +69,7 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   @impl true
   def init(config) do
-    %{id: id, metrics: metrics, shared: settings} = config.()
+    %{id: id, instance: instance, metrics: metrics, shared: settings} = config.()
     Process.flag(:trap_exit, true)
 
     metrics =
@@ -77,7 +78,7 @@ defmodule VennacorMetrics.Shared.Buffer do
         {name, %{full_name: metric.full_name, limit: limit, series: %{}, accepted: 0}}
       end
 
-    {:ok, %{id: id, metrics: metrics, taken: [], round: 0}}
+    {:ok, %{id: id, instance: instance, metrics: metrics, taken: [], round: 0}}
   end
 
   @impl true
@@ -138,20 +139,27 @@ defmodule VennacorMetrics.Shared.Buffer do
 
     if series == nil and metric.limit > 0 and
          map_size(metric.series) - metric.accepted >= metric.limit do
+      Diagnostics.drop(state.instance, "series_limit")
       Report.report(full(metric.full_name, metric.limit))
       state
     else
-      series = series || %{waiting: nil, round: 0}
+      series = series || %{waiting: nil, round: 0, count: 0, taken: 0}
       {sum, buckets} = series.waiting || {0.0, %{}}
 
       case sum(sum, value) do
         :infinite ->
+          Diagnostics.drop(state.instance, "invalid")
           too_large(name)
           state
 
         sum ->
           buckets = if bucket, do: Map.update(buckets, bucket, 1, &(&1 + 1)), else: buckets
-          put_series(state, name, member, %{series | waiting: {sum, buckets}})
+
+          put_series(state, name, member, %{
+            series
+            | waiting: {sum, buckets},
+              count: series.count + 1
+          })
       end
     end
   end
@@ -169,12 +177,18 @@ defmodule VennacorMetrics.Shared.Buffer do
 
     case sum(newer, sum) do
       :infinite ->
+        Diagnostics.drop(state.instance, "invalid", series.taken)
         too_large(name)
         state
 
       sum ->
         buckets = Map.merge(buckets, newer_buckets, fn _, one, other -> one + other end)
-        put_series(state, name, member, %{series | waiting: {sum, buckets}})
+
+        put_series(state, name, member, %{
+          series
+          | waiting: {sum, buckets},
+            count: series.count + series.taken
+        })
     end
   end
 
@@ -197,7 +211,9 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   defp take_total({name, member}, state) do
     %{waiting: {sum, buckets}} = series = state.metrics[name].series[member]
-    {{name, member, sum, buckets}, put_series(state, name, member, %{series | waiting: nil})}
+
+    {{name, member, sum, buckets},
+     put_series(state, name, member, %{series | waiting: nil, taken: series.count, count: 0})}
   end
 
   defp settle_taken(state, outcomes) do
@@ -208,6 +224,9 @@ defmodule VennacorMetrics.Shared.Buffer do
       |> Enum.zip(outcomes)
       |> Enum.reduce(state.metrics, fn {{name, member}, outcome}, metrics ->
         Map.update!(metrics, name, fn metric ->
+          if reason = dropped(outcome),
+            do: Diagnostics.drop(state.instance, reason, metric.series[member].taken)
+
           accept(metric, member, accepted_in(outcome, metric, member, state.round))
         end)
       end)
@@ -216,6 +235,12 @@ defmodule VennacorMetrics.Shared.Buffer do
     metrics = Enum.reduce(names, metrics, &Map.update!(&2, &1, fn m -> forget_oldest(m) end))
     %{state | metrics: metrics, taken: []}
   end
+
+  defp dropped(:stored), do: nil
+  defp dropped(:limit), do: "series_limit"
+  defp dropped(:differs), do: "schema_conflict"
+  defp dropped({:layout, _}), do: "schema_conflict"
+  defp dropped(_), do: "redis_unavailable"
 
   # The round that last stored a series, or 0 if the store has not accepted it.
   defp accepted_in(:unknown, metric, member, _round), do: metric.series[member].round

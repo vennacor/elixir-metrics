@@ -12,4 +12,5 @@
 - `telemetry` records the events of `Telemetry.Metrics` definitions.
 - `http_requests` measures the HTTP requests of a Phoenix app.
 - `jobs` measures the jobs of Oban, and `queue_sizes` how many wait in its queues.
+- Optional collection health, application gauge snapshots and lost write counts.
 - `VennacorMetrics.Testing` with a fake and assertions for tests.

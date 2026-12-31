@@ -316,12 +316,8 @@ Oban does not run, there is no query. If a query fails, that is reported. In bot
 stay. A misspelled `oban` name, or an app without Oban, looks the same as an Oban that does not run: no
 gauges and no message, so check the name if the gauges are missing.
 
-Every node with this setting measures the same queues, so a dashboard must take the maximum over the
-nodes, not the sum:
-
-```promql
-max by (connection, queue, state) (mailer_queue_size)
-```
+Every node sees the same queues. Summing counts a job more than once, and taking the largest
+depth can keep jobs that have already finished. Enable collection health to select a recent sample.
 
 `oban` names another instance of Oban, and a list measures several:
 
@@ -336,6 +332,69 @@ max by (connection, queue, state) (mailer_queue_size)
 
 Under Mix in the `test` environment the sizes are not measured, because the query would fail in Ecto's
 sandbox.
+
+### Collection health and lost writes
+
+Add `diagnostics: true` to the library settings. These local metrics need no Redis. With
+`namespace: "mailer"` and `queue_sizes: [queues: [:mail]]`, each scrape includes:
+
+| Metric | Meaning |
+| --- | --- |
+| `mailer_queue_backlog_sample_up{connection="oban",queue="mail"}` | Absent before the first attempt, 1 on success and 0 on failure |
+| `mailer_metrics_collect_last_success_timestamp_seconds{gauge="queue_sizes:oban"}` | Unix time at the start of the last complete sample, absent until success |
+| `mailer_metrics_collect_failures_total{gauge="queue_sizes:oban"}` | Failed runs, including missing Oban at startup |
+| `mailer_metrics_dropped_writes_total{reason="invalid"}` | Lost observations by reason, independent of log throttling |
+
+List each Oban connection once. Its queues change together. A failure keeps the last depths,
+ages and timestamp. An empty queue reports zero and a successful sample. A stopped sampler
+can leave availability at 1, so check the timestamp too.
+
+For targets identified by `job` and `instance`, this instant query selects one freshest snapshot
+per job and connection. Include any additional deployment labels in both grouping and matching.
+Keep node clocks synchronized and choose a window long enough for polling and scraping.
+
+```promql
+mailer_queue_size
+and on (job, instance, connection)
+topk by (job, connection) (
+  1,
+  label_replace(
+    mailer_metrics_collect_last_success_timestamp_seconds{gauge=~"queue_sizes:.+"} > time() - 30,
+    "connection", "$1", "gauge", "queue_sizes:(.+)"
+  )
+)
+```
+
+A zero at 120 wins over three jobs at 105. At 160 both samples are stale and the query returns
+no series, meaning unknown. Equal timestamps can select either target. Apply the same selection
+to the age gauge.
+
+For application gauges, configure a fixed name and call `sample/2` from your scheduled task:
+
+```elixir
+import VennacorMetrics.Definition
+
+{VennacorMetrics, diagnostics: true,
+ samplers: [pool: [gauge(:idle, "Idle workers"), gauge(:busy, "Busy workers")]]}
+
+VennacorMetrics.sample(:pool, fn -> %{idle: Pool.idle(), busy: Pool.busy()} end)
+```
+
+Run one call at a time per sampler. Return exactly the configured keys and numeric values.
+These gauges take only default labels. A complete map returns `:ok` and advances the timestamp
+for `gauge="pool"`. A failed read (return `:error`, raise, throw or exit) or incomplete map
+returns `:error`, increments failures once and keeps the prior snapshot. No timer is added.
+Direct writes to collected metrics are mistakes.
+
+A missed read loses no observations. Invalid submitted values count as `invalid`, and otherwise
+valid values discarded with an incomplete batch count as `partial_write`. Failed recording
+callbacks count once as `callback`. Shared buffer and store refusals use `series_limit` or
+`schema_conflict`. Failed sends discarded by the buffer count as `redis_unavailable` even
+when delivery is uncertain. Values kept for retry do not count. Local metrics have no series
+cap. Counts reset on instance restart and cannot capture a killed process or a broken reporter.
+
+To roll back, stop calling `sample/2`, remove `samplers` and `diagnostics`, and restart.
+Existing queue gauges keep their schedule. Remove queries that depend on the health metrics.
 
 ## Telemetry definitions
 
