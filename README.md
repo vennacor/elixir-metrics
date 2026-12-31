@@ -258,6 +258,77 @@ other paths, give them in full:
 The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
 websocket is not, and neither are channels.
 
+## Browser readiness and recovery
+
+Off by default. Add a short list of fixed page names to the supervised child.
+Use 1–64 ASCII letters, digits, underscores or hyphens. Never use URLs,
+record identifiers, user data, error messages or page text.
+
+```elixir
+{VennacorMetrics, browser: ["home", "orders"]}
+```
+
+Mount the optional Plug on a separate POST route. For example, in a Phoenix
+router with your own sign-in and consent checks:
+
+```elixir
+scope "/" do
+  pipe_through [:browser, :require_signed_in, :require_metrics_consent]
+  post "/timings", VennacorMetrics.BrowserPlug, []
+end
+```
+
+Require a session and CSRF protection in the browser pipeline. Let
+`text/plain` pass through Plug.Parsers unread. Keep the host's request
+limits and exclude synthetic sessions in the host too. The server cannot
+verify a client's timings or visibility. Each request carries one report
+of at most 128 bytes. Durations are integer milliseconds from 0 through
+900000 inclusive. Invalid reports return 400 and oversized ones return 413.
+
+Import the packaged module in your asset bundle, for example from
+`assets/js/app.js`. Supply the consent decision, test mode and CSRF token
+from the host. Keep one reporter across navigations.
+
+```js
+import { browserMetrics } from "../../deps/vennacor_metrics/priv/static/browser.mjs"
+
+const timings = browserMetrics({
+  enabled: hasConsent, synthetic: isTestRun, pages: ["home", "orders"],
+  url: "/timings", csrfToken: document.querySelector('meta[name="csrf-token"]').content,
+})
+
+const visit = timings.start("orders")
+const joined = visit.attempt("join")
+joined("success") // when the attempt finishes
+visit.ready() // when the app renders usable orders
+
+const outage = visit.disconnect() // on loss of connection
+const reconnected = outage.attempt("reconnect")
+reconnected("success")
+outage.ready() // when the recovered page is usable
+```
+
+Capture the handle for each render and a fresh completion function for each
+attempt. Call it with `"failure"` or `"success"`. Use the handle returned by
+each disconnect for subsequent callbacks. Repeated disconnects before a
+ready render keep the original start. A successful reconnect permits recovery
+on the next explicit ready render. Transport success alone ends neither timer.
+
+Local histograms `browser_ready_seconds` and `browser_recovery_seconds` use
+the page label. `browser_transport_attempts_total` adds kind and outcome.
+`browser_events_total` adds the event name, one of `disconnect`,
+`first_failure` (once per pending interval) or `abandoned`. Hiding or replacing
+a page abandons a pending interval. Start again on a new visible navigation.
+Hidden and synthetic visits send nothing. Missing clocks and failed requests
+can lose observations. Sending is asynchronous with no retries or Redis.
+
+Call `timings.stop()` on consent withdrawal to discard the current visit and
+remove the listener. To roll back, remove the client integration, POST route
+and `:browser` setting. The scrape Plug is independent.
+
+The browser tests use Node.js 22 with no npm dependencies. Run
+`node --test test/browser_test.mjs` and `mix test test/browser_test.exs`.
+
 ## Oban jobs
 
 `jobs: true` measures the jobs of [Oban](https://github.com/oban-bg/oban):

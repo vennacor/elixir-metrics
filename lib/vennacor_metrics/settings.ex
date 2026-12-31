@@ -21,6 +21,7 @@ defmodule VennacorMetrics.Settings do
     :shared,
     :telemetry,
     :http_requests,
+    :browser,
     :jobs,
     :queue_sizes
   ]
@@ -55,6 +56,14 @@ defmodule VennacorMetrics.Settings do
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
 
+    browser = Keyword.get(options, :browser, [])
+
+    ensure(
+      proper_list?(browser) and
+        Enum.all?(browser, &(is_binary(&1) and &1 =~ ~r/\A[a-zA-Z0-9_-]{1,64}\z/)),
+      "browser must be a list of page names"
+    )
+
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
 
@@ -62,6 +71,7 @@ defmodule VennacorMetrics.Settings do
 
     built_in =
       if(http_requests, do: [Http.definition()], else: []) ++
+        if(browser != [], do: VennacorMetrics.Browser.definitions(), else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
         if(queue_sizes, do: QueueSizes.definitions(), else: [])
 
@@ -74,6 +84,7 @@ defmodule VennacorMetrics.Settings do
       shared: shared,
       telemetry: telemetry,
       http_requests: http_requests,
+      browser: browser,
       jobs: jobs,
       queue_sizes: queue_sizes,
       metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))

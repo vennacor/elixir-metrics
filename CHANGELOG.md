@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Opt-in browser readiness and recovery metrics with a packaged ES module and ingestion Plug.
 - Local counters, gauges and histograms.
 - Default labels, default buckets, and `time` for timing a function.
 - `VennacorMetrics.Plug` serves the metrics, and `render/0` returns the Prometheus text.

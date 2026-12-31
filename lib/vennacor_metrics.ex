@@ -37,6 +37,7 @@ defmodule VennacorMetrics do
     * `:telemetry` - a list of `Telemetry.Metrics` definitions to record. The README explains them.
     * `:http_requests` - `true` measures the requests of a Phoenix app, and
       `[except: ["/health"]]` leaves out some paths.
+    * `:browser` - a list of page names enables local browser metrics for the ingestion Plug.
     * `:jobs` - `true` measures the jobs of Oban.
     * `:queue_sizes` - `[queues: [:mail]]` measures how many jobs are in these queues of Oban,
       and `oban: MyApp.Oban` names another instance. A list of such lists measures several.
