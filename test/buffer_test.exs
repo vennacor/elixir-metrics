@@ -73,6 +73,15 @@ defmodule VennacorMetrics.BufferTest do
     assert text =~ ~s(reason="schema_conflict"} 3)
     assert text =~ ~s(reason="series_limit"} 2)
     assert text =~ ~s(reason="redis_unavailable"} 1)
+    inc(%{config | id: make_ref()}, "old")
+    for _ <- 1..2, do: inc(config, "one")
+    {:ok, [_]} = take(config)
+    for _ <- 1..3, do: inc(config, "one")
+    :sys.get_state(Buffer.name(instance))
+    stop_supervised!(Buffer)
+    assert VennacorMetrics.render(instance) =~ ~s(reason="redis_unavailable"} 7)
+    inc(config, "gone")
+    assert VennacorMetrics.render(instance) =~ ~s(reason="redis_unavailable"} 8)
   end
 
   defp held(config) do

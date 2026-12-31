@@ -41,6 +41,34 @@ defmodule VennacorMetrics.ReportTest do
     assert VennacorMetrics.render(instance) =~ ~s(timestamp_seconds{gauge="pool",env="test"} 120)
   end
 
+  test "a fake captures only complete sampler values and leaves live health alone" do
+    instance = Instances.start(diagnostics: true, samplers: [pool: [Definition.gauge(:idle, "")]])
+    before = VennacorMetrics.render(instance)
+    VennacorMetrics.Testing.fake(instance: instance)
+    assert :error = Diagnostics.sample(instance, :pool, fn -> %{idle: 2, extra: 3} end)
+    assert :error = Diagnostics.sample(instance, :pool, fn -> raise "unavailable" end)
+    VennacorMetrics.Testing.assert_nothing_recorded(instance: instance)
+    assert :ok = Diagnostics.sample(instance, :pool, fn -> %{idle: 3} end)
+    VennacorMetrics.Testing.assert_set(:idle, 3, instance: instance)
+    assert VennacorMetrics.render(instance) == before
+  end
+
+  test "a borrowed registry keeps its diagnostics until its owner stops" do
+    Process.flag(:trap_exit, true)
+    options = [registry: :borrowed_health, diagnostics: true]
+    first = Instances.start([namespace: "first"] ++ options)
+    before = VennacorMetrics.render(first)
+    assert before =~ "first_metrics_dropped_writes_total"
+
+    assert {:error, _} =
+             VennacorMetrics.start_link([namespace: "second"] ++ options, :second_health)
+
+    assert VennacorMetrics.render(first) == before
+    stop_supervised!(first)
+    assert :ok = Diagnostics.collect_mf(:borrowed_health, fn _ -> flunk() end)
+    assert VennacorMetrics.render(Instances.start(options)) =~ "metrics_dropped_writes_total"
+  end
+
   test "a scrape cannot mix generations of a sampler" do
     instance = Instances.start(diagnostics: true, samplers: [pool: [Definition.gauge(:idle, "")]])
 

@@ -28,7 +28,7 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   @doc "Adds a checked value. Waits only when the buffer is far behind."
   @spec add(map(), Metric.t(), number(), [String.t()]) :: :ok
-  def add(%{instance: instance, id: id}, metric, value, label_values) do
+  def add(%{instance: instance, id: id} = config, metric, value, label_values) do
     value = value / 1
     buckets = metric.buckets || []
     bucket = Enum.find_index(buckets, &(value <= &1 / 1)) || length(buckets)
@@ -40,10 +40,10 @@ defmodule VennacorMetrics.Shared.Buffer do
         do: GenServer.call(buffer, message, :infinity),
         else: GenServer.cast(buffer, message)
     else
-      nil -> not_running()
+      nil -> not_running(config)
     end
   catch
-    :exit, _ -> not_running()
+    :exit, _ -> not_running(config)
   end
 
   @doc "Starts a round, and returns the series that have a total to send."
@@ -120,7 +120,19 @@ defmodule VennacorMetrics.Shared.Buffer do
   def terminate(reason, state) do
     {:message_queue_len, unread} = Process.info(self(), :message_queue_len)
 
-    if unread > 0 or state.taken != [] or waiting_series(state) != [],
+    waiting =
+      for {_, metric} <- state.metrics, {_, series} <- metric.series, reduce: 0 do
+        total -> total + series.count
+      end
+
+    lost =
+      Enum.reduce(state.taken, waiting, fn {name, member}, total ->
+        total + state.metrics[name].series[member].taken
+      end)
+
+    if lost > 0, do: Diagnostics.drop(state.instance, "redis_unavailable", lost)
+
+    if unread > 0 or lost > 0,
       do: Report.report(if stop?(reason) and reason != @unexpected, do: @stopped, else: @failed)
 
     # A crash report shows the unread messages, which contain label values.
@@ -131,7 +143,10 @@ defmodule VennacorMetrics.Shared.Buffer do
   def format_status(status),
     do: Map.new(status, fn {key, _} -> {key, :hidden} end)
 
-  defp not_running, do: Report.report("dropped shared metrics: the buffer was not running")
+  defp not_running(config) do
+    Diagnostics.drop(config, "redis_unavailable")
+    Report.report("dropped shared metrics: the buffer was not running")
+  end
 
   defp add(%{id: id} = state, {:add, id, name, member, value, bucket}) do
     metric = state.metrics[name]
@@ -166,6 +181,7 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   # The caller read the settings of a start that has ended since.
   defp add(state, {:add, _id, name, _member, _value, _bucket}) do
+    Diagnostics.drop(state.instance, "redis_unavailable")
     problem = "the library started again while they were recorded"
     Report.report("dropped values of metric [#{name}]: #{problem}")
     state

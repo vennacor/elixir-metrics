@@ -21,7 +21,21 @@ defmodule VennacorMetrics.Diagnostics do
       )
   end
 
+  def register(%{diagnostics: false}), do: nil
+
   def register(config) do
+    key = {__MODULE__, config.registry}
+
+    :global.trans(
+      {key, self()},
+      fn ->
+        if :persistent_term.get(key, nil), do: :taken, else: create(config)
+      end,
+      [node()]
+    )
+  end
+
+  defp create(config) do
     table = :ets.new(__MODULE__, [:public])
     for reason <- @reasons, do: :ets.insert(table, {reason, 0})
     for {name, _} <- config.samplers, do: :ets.insert(table, {name, 0, -1, nil, [], []})
@@ -57,8 +71,7 @@ defmodule VennacorMetrics.Diagnostics do
 
   def sample(instance, name, read, clock \\ &now/0) do
     with %{samplers: samplers} = config <- Instance.config(instance),
-         %{^name => gauges} <- samplers,
-         nil <- Fake.find(instance) do
+         %{^name => gauges} <- samplers do
       collect(
         config,
         name,
@@ -84,6 +97,7 @@ defmodule VennacorMetrics.Diagnostics do
   def now, do: System.system_time(:microsecond) / 1_000_000
 
   def collect(config, name, read, clock, expected) do
+    fake = Fake.find(config.instance)
     time = clock.()
 
     values =
@@ -93,17 +107,29 @@ defmodule VennacorMetrics.Diagnostics do
         _, _ -> :error
       end
 
-    with true <- is_list(values),
-         {valid, 0} when length(valid) == expected <- validate(config, values),
-         true <- :ets.update_element(config.table, name, [{3, 1}, {4, time}, {5, valid}]) do
-      :ok
-    else
+    case is_list(values) && validate(config, values) do
+      {valid, 0} when length(valid) == expected ->
+        if fake do
+          for {metric, labels, value} <- valid do
+            Fake.record(fake, :set, config.collected[metric], value, labels)
+          end
+
+          :ok
+        else
+          if :ets.update_element(config.table, name, [{3, 1}, {4, time}, {5, valid}]),
+            do: :ok,
+            else: :error
+        end
+
+      _ when fake != nil ->
+        :error
+
       {valid, invalid} ->
         drop(config, "invalid", invalid)
         drop(config, "partial_write", length(valid))
         failed(config.table, name)
 
-      _ ->
+      false ->
         failed(config.table, name)
     end
   rescue
@@ -128,7 +154,7 @@ defmodule VennacorMetrics.Diagnostics do
   end
 
   def collect_mf(registry, callback) do
-    {table, metrics} = :persistent_term.get({__MODULE__, registry})
+    {table, metrics} = :persistent_term.get({__MODULE__, registry}, {nil, %{}})
     rows = snapshot(table) |> Enum.flat_map(&samples/1) |> Enum.group_by(&elem(&1, 0))
 
     for {name, metric} <- metrics do
@@ -146,6 +172,8 @@ defmodule VennacorMetrics.Diagnostics do
 
     :ok
   end
+
+  defp snapshot(nil), do: []
 
   defp snapshot(table) do
     :ets.tab2list(table)

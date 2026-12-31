@@ -345,7 +345,8 @@ Add `diagnostics: true` to the library settings. These local metrics need no Red
 | `mailer_metrics_collect_failures_total{gauge="queue_sizes:oban"}` | Failed runs, including missing Oban at startup |
 | `mailer_metrics_dropped_writes_total{reason="invalid"}` | Lost observations by reason, independent of log throttling |
 
-List each Oban connection once. Its queues change together. A failure keeps the last depths,
+Enable diagnostics on only one instance per registry. List each Oban connection once.
+Its queues change together. A failure keeps the last depths,
 ages and timestamp. An empty queue reports zero and a successful sample. A stopped sampler
 can leave availability at 1, so check the timestamp too.
 
@@ -384,14 +385,17 @@ Run one call at a time per sampler. Return exactly the configured keys and numer
 These gauges take only default labels. A complete map returns `:ok` and advances the timestamp
 for `gauge="pool"`. A failed read (return `:error`, raise, throw or exit) or incomplete map
 returns `:error`, increments failures once and keeps the prior snapshot. No timer is added.
-Direct writes to collected metrics are mistakes.
+Direct writes to collected metrics are mistakes. A test fake runs the read and captures
+complete values for `assert_set` without changing live metrics.
 
 A missed read loses no observations. Invalid submitted values count as `invalid`, and otherwise
 valid values discarded with an incomplete batch count as `partial_write`. Failed recording
 callbacks count once as `callback`. Shared buffer and store refusals use `series_limit` or
-`schema_conflict`. Failed sends discarded by the buffer count as `redis_unavailable` even
-when delivery is uncertain. Values kept for retry do not count. Local metrics have no series
-cap. Counts reset on instance restart and cannot capture a killed process or a broken reporter.
+`schema_conflict`. Shared writes discarded during a send or buffer restart count
+as `redis_unavailable` even when delivery is uncertain. Values kept for retry do not count.
+Local metrics have no series
+cap. Counts reset on instance restart and cannot capture unread
+messages, a killed process or a broken reporter.
 
 To roll back, stop calling `sample/2`, remove `samplers` and `diagnostics`, and restart.
 Existing queue gauges keep their schedule. Remove queries that depend on the health metrics.

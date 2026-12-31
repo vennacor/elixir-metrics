@@ -118,6 +118,17 @@ defmodule VennacorMetrics.JobsTest do
     assert Instances.logged(fn -> send_event(:stop, :success) end) == []
   end
 
+  test "a global fake keeps missing Oban out of live diagnostics" do
+    instance =
+      Instances.start(diagnostics: true, queue_sizes: [oban: Missing.Oban, queues: [:mail]])
+
+    before = VennacorMetrics.render(instance)
+    fake(instance: instance, global: true)
+    [setting] = VennacorMetrics.Instance.config(instance).queue_sizes
+    QueueSizes.measure(instance, setting)
+    assert VennacorMetrics.render(instance) == before
+  end
+
   test "measures queue sizes everywhere but in the app's tests" do
     settings = [queues: [:mail, "mail", :sms]]
     instance = Instances.start(queue_sizes: settings)

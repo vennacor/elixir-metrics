@@ -62,7 +62,7 @@ defmodule VennacorMetrics.QueueSizes do
         4 * length(setting.queues)
       )
 
-    if result == :error && conf, do: report(instance)
+    if result == :error && conf && !VennacorMetrics.Fake.find(instance), do: report(instance)
     result
   end
 
