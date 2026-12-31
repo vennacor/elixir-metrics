@@ -732,6 +732,8 @@ defmodule VennacorMetrics.LocalTest do
         stop_supervised!(VennacorMetrics)
         start(options)
 
+        :ets.delete_all_objects(Report)
+
         log =
           capture_log(fn ->
             send(process, :go)
