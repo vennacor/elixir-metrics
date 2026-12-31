@@ -362,7 +362,21 @@ import Telemetry.Metrics
 | `sum` | A counter, which refuses negative values. With `reporter_options: [prometheus_type: :gauge]`, a gauge that can go down |
 | `last_value` | A gauge |
 | `distribution` | A histogram with `reporter_options: [buckets: [...]]`, or the default buckets |
-| `summary` | None. Summaries are skipped, and one report at the start names them |
+| `summary` | Skipped unless explicitly selected as a histogram with `prometheus_type: :histogram` and buckets |
+
+For a Phoenix duration summary, opt in per definition:
+
+```elixir
+summary("phoenix.endpoint.stop.duration",
+  unit: {:native, :second},
+  reporter_options: [prometheus_type: :histogram, buckets: [0.2, 0.5]]
+)
+```
+
+Buckets are required and use the output unit, so set `unit` explicitly for native durations.
+This exports a histogram, not summary quantiles; names gain no unit suffix. Remove the marker
+and restart to skip the summary again. A selected summary cannot share the same name and event
+with another telemetry definition; combine filters into one definition instead.
 
 The name is that of the definition with `_` between the parts, such as
 `mailer_repo_query_queue_time`. It does not get your namespace. The tags become the labels, and the

@@ -52,6 +52,7 @@ defmodule VennacorMetrics.Settings do
 
     telemetry = Keyword.get(options, :telemetry, [])
     ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
+    telemetry = Definitions.select(telemetry)
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
 

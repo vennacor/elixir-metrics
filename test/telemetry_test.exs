@@ -36,6 +36,84 @@ defmodule VennacorMetrics.TelemetryTest do
   end
 
   describe "the kinds" do
+    test "selected summaries observe converted durations with filters and tags" do
+      definition =
+        summary("shop.order.duration",
+          unit: {:native, :second},
+          tags: [:status],
+          tag_values: fn metadata -> %{status: metadata.code} end,
+          keep: fn metadata -> metadata.keep end,
+          reporter_options: [prometheus_type: :histogram, buckets: [0.2, 0.5]]
+        )
+
+      instance = start([definition])
+
+      for ms <- [100, 300],
+          do:
+            send_event(%{duration: System.convert_time_unit(ms, :millisecond, :native)}, %{
+              code: 200,
+              keep: true
+            })
+
+      send_event(%{}, %{code: 200, keep: true})
+      send_event(%{duration: nil}, %{code: 200, keep: true})
+      send_event(%{duration: 1}, %{code: 200, keep: false})
+      result = samples(instance)
+      assert ~s(shop_order_duration_bucket{status="200",le="0.2"} 1) in result
+      assert ~s(shop_order_duration_bucket{status="200",le="0.5"} 2) in result
+      assert ~s(shop_order_duration_bucket{status="200",le="+Inf"} 2) in result
+      assert ~s(shop_order_duration_count{status="200"} 2) in result
+      assert ~s(shop_order_duration_sum{status="200"} 0.4) in result
+      Testing.fake(instance: instance)
+
+      send_event(%{duration: System.convert_time_unit(300, :millisecond, :native)}, %{
+        code: 200,
+        keep: true
+      })
+
+      assert [%{operation: :observe, value: value}] = Fake.calls({instance, self()})
+      assert_in_delta value, 0.3, 1.0e-9
+    end
+
+    test "selected summaries reject missing buckets and duplicate subscriptions" do
+      selected =
+        summary("shop.order.price", reporter_options: [prometheus_type: :histogram, buckets: [1]])
+
+      missing = summary("shop.order.price", reporter_options: [prometheus_type: :histogram])
+
+      assert error(telemetry: [counter("shop.order.count"), missing]) =~
+               "requires explicit buckets"
+
+      distribution = distribution("shop.order.price", reporter_options: [buckets: [1]])
+
+      for definitions <- [
+            [selected, distribution],
+            [distribution, selected],
+            [selected, selected]
+          ] do
+        assert error(telemetry: definitions) =~ "duplicate subscriptions"
+      end
+
+      invalid =
+        summary("shop.order.price",
+          reporter_options: [prometheus_type: :histogram, buckets: [2, 1]]
+        )
+
+      assert error(telemetry: [invalid]) =~ "buckets must be finite and ascending"
+
+      instance = start([summary("shop.order.price"), distribution])
+      send_event(%{price: 0.5})
+      assert "shop_order_price_count 1" in samples(instance)
+
+      other =
+        summary("shop.order.price",
+          event_name: [:shop, :other],
+          reporter_options: [prometheus_type: :histogram, buckets: [1]]
+        )
+
+      start([selected, other])
+    end
+
     test "a counter adds 1 for each event, whatever it measures" do
       instance = start([counter("shop.order.count", description: "Orders")])
       for measurements <- [%{}, %{count: 5}, %{count: "x"}], do: send_event(measurements)
@@ -466,6 +544,23 @@ defmodule VennacorMetrics.TelemetryTest do
 
   describe "handlers" do
     @definitions [event_name: [:shop, :order]]
+
+    test "a selected summary observes once after a restart" do
+      definition =
+        summary("shop.order.duration",
+          reporter_options: [prometheus_type: :histogram, buckets: [1]]
+        )
+
+      instance = start([definition])
+      owner = VennacorMetrics.Instance.config(instance).owner
+      monitor = Process.monitor(owner)
+      Process.exit(owner, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+      wait_until(fn -> VennacorMetrics.Instance.config(instance)[:owner] not in [nil, owner] end)
+      :sys.get_state(VennacorMetrics.Instance.config(instance).owner)
+      send_event(%{duration: 0.5})
+      assert "shop_order_duration_count 1" in samples(instance)
+    end
 
     test "are gone after a stop" do
       instance = start([counter("shop.a", @definitions), counter("shop.b", @definitions)])

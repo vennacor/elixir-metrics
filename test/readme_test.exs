@@ -66,6 +66,20 @@ defmodule VennacorMetrics.ReadmeTest do
              [~s(phoenix_endpoint_stop_duration{status="200"} 2)]
   end
 
+  test "the summary example records a histogram" do
+    [_, example | _] = blocks(section("Telemetry definitions"))
+    {definition, _} = Code.eval_string("import Telemetry.Metrics\n" <> example)
+    start_supervised!({VennacorMetrics, telemetry: [definition]})
+
+    :telemetry.execute(
+      [:phoenix, :endpoint, :stop],
+      %{duration: System.convert_time_unit(100, :millisecond, :native)},
+      %{}
+    )
+
+    assert ~s(phoenix_endpoint_stop_duration_count 1) in samples()
+  end
+
   test "the Erlang VM metric it names exists" do
     assert [name] = Regex.run(~r/erlang_vm_\w+/, @readme)
     start_supervised!({VennacorMetrics, metrics: [], vm_metrics: true})
