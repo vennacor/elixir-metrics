@@ -26,6 +26,7 @@ defmodule VennacorMetrics do
     * `:namespace` - goes in front of every name. Empty by default.
     * `:default_labels` - a keyword list of labels added to every metric.
     * `:metrics` - a list of definitions, see `VennacorMetrics.Definition`.
+    * `:local_limits` - per-metric `:max_series` and `:allowed_values` for local metrics.
     * `:default_buckets` - the buckets of histograms that name none.
     * `:mistakes` - `:raise` or `:report`. By default mistakes raise under Mix in the
       `dev` and `test` environments, and are reported to `Logger` everywhere else.
@@ -224,9 +225,17 @@ defmodule VennacorMetrics do
 
   defp keep(config, metric, operation, value, label_values) do
     case Fake.find(config.instance) do
-      nil when metric.shared -> share(config, metric, value, label_values)
-      nil -> keep_local(config, metric, operation, value, label_values)
-      fake -> Fake.record(fake, operation, metric, value, label_values)
+      fake when metric.max_series != nil ->
+        Instance.record_limited(config.owner, fake, metric.name, operation, value, label_values)
+
+      nil when metric.shared ->
+        share(config, metric, value, label_values)
+
+      nil ->
+        keep_local(config, metric, operation, value, label_values)
+
+      fake ->
+        Fake.record(fake, operation, metric, value, label_values)
     end
   end
 

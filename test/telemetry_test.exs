@@ -366,6 +366,46 @@ defmodule VennacorMetrics.TelemetryTest do
   end
 
   describe "definitions of one name" do
+    test "direct calls and events share limits under either name" do
+      definitions = [counter("shop.order.count", tags: [:id])]
+
+      options = [
+        namespace: "shop",
+        metrics: [Definition.counter(:order_count, "", labels: [:id])]
+      ]
+
+      limits = [max_series: 1, allowed_values: [id: [1, 2]]]
+
+      assert error(
+               [
+                 telemetry: definitions,
+                 local_limits: [order_count: limits, shop_order_count: limits]
+               ] ++ options
+             ) == "duplicate local limit"
+
+      instance = start(definitions, [local_limits: [shop_order_count: limits]] ++ options)
+
+      messages = [
+        "metric [order_count]: label value is not allowed",
+        "metric [order_count]: local series limit reached"
+      ]
+
+      events = fn ->
+        send_event(%{}, %{id: "secret"})
+        VennacorMetrics.record(instance, :inc, :order_count, 1, id: "1")
+        send_event(%{}, %{id: 2})
+        send_event(%{}, %{id: 1})
+      end
+
+      assert logged(events) == messages
+      assert samples(instance) == [~s(shop_order_count{id="1"} 2)]
+
+      Testing.fake(instance: instance)
+      assert logged(events) == []
+      Testing.assert_incremented(:shop_order_count, instance: instance, by: 2)
+      assert Fake.stop({instance, self()}) == messages
+    end
+
     test "share a metric when they agree" do
       instance =
         start(

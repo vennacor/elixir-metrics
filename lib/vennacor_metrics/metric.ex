@@ -3,7 +3,18 @@ defmodule VennacorMetrics.Metric do
 
   alias VennacorMetrics.Text
 
-  defstruct [:kind, :name, :full_name, :help, :labels, :default_labels, :buckets, :shared]
+  defstruct [
+    :kind,
+    :name,
+    :full_name,
+    :help,
+    :labels,
+    :default_labels,
+    :buckets,
+    :shared,
+    :max_series,
+    allowed_values: %{}
+  ]
 
   @type t :: %__MODULE__{
           kind: :counter | :gauge | :histogram,
@@ -13,7 +24,9 @@ defmodule VennacorMetrics.Metric do
           labels: [String.t()],
           default_labels: [{String.t(), String.t()}],
           buckets: [number()] | nil,
-          shared: boolean()
+          shared: boolean(),
+          max_series: pos_integer() | nil,
+          allowed_values: %{non_neg_integer() => MapSet.t(String.t())}
         }
 
   @largest 1.0e290
@@ -25,8 +38,10 @@ defmodule VennacorMetrics.Metric do
     with :ok <- check_operation(metric, operation),
          :ok <- check_value(metric, value),
          {:ok, given} <- given(metric, labels),
-         :ok <- check_labels(metric, given) do
-      label_values(metric, given)
+         :ok <- check_labels(metric, given),
+         {:ok, values} <- label_values(metric, given),
+         :ok <- check_allowed(metric, values) do
+      {:ok, values}
     end
   end
 
@@ -102,6 +117,16 @@ defmodule VennacorMetrics.Metric do
 
       {:error, "metric [#{metric.name}] #{needed} (#{Enum.join(wrong, "; ")})"}
     end
+  end
+
+  defp check_allowed(%{allowed_values: allowed}, _) when map_size(allowed) == 0, do: :ok
+
+  defp check_allowed(metric, values) do
+    if Enum.all?(metric.allowed_values, fn {index, allowed} ->
+         MapSet.member?(allowed, Enum.at(values, index))
+       end),
+       do: :ok,
+       else: {:error, "metric [#{metric.name}]: label value is not allowed"}
   end
 
   defp label_values(metric, given) do
