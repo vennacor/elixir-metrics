@@ -114,6 +114,43 @@ defmodule VennacorMetrics.TelemetryTest do
       start([selected, other])
     end
 
+    test "selected summaries cannot duplicate enabled built-in subscriptions" do
+      for {setting, name, events} <- [
+            {:http_requests, "http_request_duration_seconds",
+             [[:phoenix, :endpoint, :stop], [:phoenix, :error_rendered]]},
+            {:jobs, "queue_job_duration_seconds",
+             [[:oban, :job, :stop], [:oban, :job, :exception]]},
+            {:jobs, "queue_job_wait_seconds", [[:oban, :job, :stop], [:oban, :job, :exception]]}
+          ],
+          event <- events,
+          namespace <- ["", "app"] do
+        exported = if namespace == "", do: name, else: namespace <> "_" <> name
+
+        selected =
+          summary(exported,
+            event_name: event,
+            reporter_options: [prometheus_type: :histogram, buckets: [1]]
+          )
+
+        assert error([
+                 {setting, true},
+                 telemetry: [counter("shop.order.count"), selected],
+                 namespace: namespace
+               ]) =~ "duplicate subscriptions"
+      end
+
+      http = VennacorMetrics.Http.definition()
+
+      selected =
+        summary("http_request_duration_seconds",
+          event_name: [:other],
+          tags: http.options[:labels],
+          reporter_options: [prometheus_type: :histogram, buckets: http.options[:buckets]]
+        )
+
+      start([selected], http_requests: true)
+    end
+
     test "a counter adds 1 for each event, whatever it measures" do
       instance = start([counter("shop.order.count", description: "Orders")])
       for measurements <- [%{}, %{count: 5}, %{count: "x"}], do: send_event(measurements)

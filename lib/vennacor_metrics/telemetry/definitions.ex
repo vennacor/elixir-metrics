@@ -11,7 +11,7 @@ defmodule VennacorMetrics.Telemetry.Definitions do
 
   @kinds [Metrics.Counter, Metrics.Sum, Metrics.LastValue, Metrics.Distribution]
 
-  def select(definitions) do
+  def select(definitions, subscriptions, namespace) do
     selected = Enum.filter(definitions, &selected?/1)
 
     for summary <- selected do
@@ -32,8 +32,14 @@ defmodule VennacorMetrics.Telemetry.Definitions do
             false
         end)
 
+      builtin_duplicate? =
+        Enum.any?(subscriptions, fn {builtin, events} ->
+          exported = if namespace == "", do: builtin, else: namespace <> "_" <> builtin
+          exported == metric and summary.event_name in events
+        end)
+
       ensure(
-        duplicates == 1,
+        duplicates == 1 and not builtin_duplicate?,
         "telemetry summary [#{Text.clean(metric)}] has duplicate subscriptions"
       )
     end

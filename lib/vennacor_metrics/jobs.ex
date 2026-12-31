@@ -6,6 +6,7 @@ defmodule VennacorMetrics.Jobs do
 
   @duration "queue_job_duration_seconds"
   @wait "queue_job_wait_seconds"
+  @events [[:oban, :job, :stop], [:oban, :job, :exception]]
   @statuses %{
     success: "processed",
     failure: "released",
@@ -13,6 +14,8 @@ defmodule VennacorMetrics.Jobs do
     discard: "failed",
     cancelled: "failed"
   }
+
+  def subscriptions, do: [{@duration, @events}, {@wait, @events}]
 
   @spec definitions() :: [Definition.t()]
   def definitions do
@@ -33,7 +36,7 @@ defmodule VennacorMetrics.Jobs do
     Telemetry.attach(
       instance,
       :jobs,
-      [[:oban, :job, :stop], [:oban, :job, :exception]],
+      @events,
       "a job was not recorded",
       fn [:oban, :job, event], measurements, %{conf: conf, job: job, state: state} ->
         labels = [connection: connection(conf.name), queue: job.queue, job_class: job.worker]

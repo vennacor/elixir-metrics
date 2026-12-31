@@ -52,12 +52,22 @@ defmodule VennacorMetrics.Settings do
 
     telemetry = Keyword.get(options, :telemetry, [])
     ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
-    telemetry = Definitions.select(telemetry)
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
 
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
+
+    subscriptions =
+      if(http_requests, do: Http.subscriptions(), else: []) ++
+        if(jobs, do: Jobs.subscriptions(), else: [])
+
+    telemetry =
+      Definitions.select(
+        telemetry,
+        subscriptions,
+        namespace(Keyword.get(options, :namespace, ""), "namespace")
+      )
 
     queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
 
