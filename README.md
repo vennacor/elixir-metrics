@@ -258,6 +258,54 @@ other paths, give them in full:
 The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
 websocket is not, and neither are channels.
 
+## Outgoing HTTP with Req
+
+For Req 0.7, add `{:req, "~> 0.7.0"}` to the app and include
+`VennacorMetrics.Req.definitions()` in the local metrics list. No Redis is needed.
+
+```elixir
+alias VennacorMetrics.Req, as: Client
+
+{VennacorMetrics, metrics: Mailer.Metrics.all() ++ Client.definitions()}
+
+client =
+  Req.new(base_url: "https://api.example.com")
+  |> Client.attach(
+    hosts: ["api.example.com", "download.example.com"],
+    operations: ["list"],
+    operation: fn request -> if request.url.path == "/messages", do: "list" end,
+    rate_limited?: fn response -> Req.Response.get_header(response, "x-quota-left") == ["0"] end
+  )
+
+Client.request(client, url: "/messages", params: [page: 1])
+```
+
+Use `Client.request/2` wherever you want to measure a call. It returns the same
+result as `Req.request/2`. Calling Req directly skips measurement. Attaching again
+replaces the settings. To roll back, switch back to `Req.request/2`, then remove
+the attachment and definitions.
+
+- `http_client_request_duration_seconds` measures one call through the final response,
+  including redirects and retry waits. Each page starts a new call. A final transport
+  error increments `http_client_connection_failures_total` instead.
+- `http_client_attempts_total` counts each completed adapter call on its actual host and
+  method. The outcome is the numeric status, `timeout`, `transport_error` or `rate_limited`.
+  A 429 always counts as limited. Only a 403 for which `rate_limited?` returns `true`
+  counts as limited. The callback receives the raw adapter response before decompression
+  and decoding. A callback failure leaves the status at 403.
+- `http_client_retries_total` counts retries when they reach the adapter, using Req 0.7's
+  private retry count. Like duration and failures, it uses the original host and method.
+
+List host names without ports. Hosts are lowercased. The operation callback runs once
+on the first resolved request. Unknown hosts and unlisted or failed operation results
+become `other`. Without a callback the operation is empty. Keep both lists small and
+static. Only attempts and retries carry the operation.
+
+Measurement requires the adapter to run in the caller. Short circuits and attempts
+that raise before returning have no attempt sample. If response processing fails
+after an HTTP response, its status still contributes to duration. With `into: :self`
+the clock stops when Req returns, before the caller reads the stream.
+
 ## Oban jobs
 
 `jobs: true` measures the jobs of [Oban](https://github.com/oban-bg/oban):
