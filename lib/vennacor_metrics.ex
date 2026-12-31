@@ -47,6 +47,7 @@ defmodule VennacorMetrics do
   alias VennacorMetrics.Local
   alias VennacorMetrics.Metric
   alias VennacorMetrics.QueueSizes
+  alias VennacorMetrics.Listener
   alias VennacorMetrics.Report
   alias VennacorMetrics.Settings
   alias VennacorMetrics.Shared.Buffer
@@ -84,7 +85,10 @@ defmodule VennacorMetrics do
 
       sending = if config.shared && config.shared.send, do: [Buffer, Sender], else: []
       sizes = if Enum.any?(config.queue_sizes || [], & &1.run), do: [QueueSizes], else: []
-      children = for child <- [Instance] ++ sending ++ sizes, do: {child, fn -> config end}
+      listener = if config.listener == false, do: [], else: [Listener]
+
+      children =
+        for child <- listener ++ [Instance] ++ sending ++ sizes, do: {child, fn -> config end}
 
       case Supervisor.start_link(children, supervisor) do
         {:error, {:shutdown, {:failed_to_start_child, Instance, message}}} -> {:error, message}
@@ -92,6 +96,14 @@ defmodule VennacorMetrics do
       end
     end
   end
+
+  @doc "Returns the private listener's bound address and port, failure reason, or `:disabled`."
+  @spec listener_status(atom()) :: Listener.status()
+  def listener_status(instance \\ __MODULE__), do: Listener.call(instance, :status)
+
+  @doc "Stops and starts the private listener for an instance, returning its new status."
+  @spec restart_listener(atom()) :: Listener.status()
+  def restart_listener(instance \\ __MODULE__), do: Listener.call(instance, :restart)
 
   @doc "Adds 1 to a counter or gauge."
   @spec inc(name()) :: :ok

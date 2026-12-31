@@ -82,4 +82,168 @@ defmodule VennacorMetrics.PlugTest do
   test "uses the library's own instance and path by default" do
     assert VennacorMetrics.Plug.init([]) == VennacorMetrics.Plug.init(path: "/metrics")
   end
+
+  test "private listeners serve only their own registry and path", %{instance: disabled} do
+    assert VennacorMetrics.listener_status(disabled) == :disabled
+    first = listener(2, [path: "/private/metrics"], http_requests: true)
+    second = listener(5)
+    assert {:ok, {{127, 0, 0, 1}, first_port}} = VennacorMetrics.listener_status(first)
+    assert {:ok, {{127, 0, 0, 1}, second_port}} = VennacorMetrics.listener_status(second)
+    assert first_port > 0 and second_port > 0 and first_port != second_port
+
+    assert {200, text} = request(first_port, "GET", "/private/metrics")
+    assert text == VennacorMetrics.render(first)
+    assert text =~ "hits_total 2\n"
+    assert {200, text} = request(second_port, "GET", "/metrics")
+    assert text == VennacorMetrics.render(second)
+    assert text =~ "hits_total 5\n"
+    assert {200, ""} = request(first_port, "HEAD", "/private/metrics")
+    assert {404, ""} = request(first_port, "POST", "/private/metrics")
+    assert {404, ""} = request(first_port, "GET", "/metrics")
+
+    refute VennacorMetrics.render(first) =~ "http_request_duration_seconds_count"
+    conn = %{Plug.Test.conn(:get, "/application") | status: 200}
+    :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+    :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
+    assert VennacorMetrics.render(first) =~ "http_request_duration_seconds_count"
+
+    :ok = Supervisor.terminate_child(first, VennacorMetrics.Instance)
+    assert {503, ""} = request(first_port, "GET", "/private/metrics")
+  end
+
+  test "an occupied port only retries on explicit listener restart" do
+    ip = {127, 0, 0, 1}
+    {:ok, socket} = :gen_tcp.listen(0, ip: ip, reuseaddr: true)
+    {:ok, {^ip, port}} = :inet.sockname(socket)
+
+    try do
+      instance = listener(3, port: port)
+      assert {:error, :eaddrinuse} = VennacorMetrics.listener_status(instance)
+      assert VennacorMetrics.render(instance) =~ "hits_total 3\n"
+      :ok = :gen_tcp.close(socket)
+
+      :ok = Supervisor.terminate_child(instance, VennacorMetrics.Instance)
+      assert {:ok, _} = Supervisor.restart_child(instance, VennacorMetrics.Instance)
+      assert {:error, :eaddrinuse} = VennacorMetrics.listener_status(instance)
+      VennacorMetrics.record(instance, :inc, :hits_total, 7, [])
+
+      assert {:ok, {^ip, ^port}} = VennacorMetrics.restart_listener(instance)
+      assert {:ok, {^ip, ^port}} = VennacorMetrics.restart_listener(instance)
+      assert {200, text} = request(port, "GET", "/metrics")
+      assert text =~ "hits_total 7\n"
+
+      stop_supervised!(instance)
+      assert {:ok, released} = :gen_tcp.listen(port, ip: ip, reuseaddr: true)
+      :ok = :gen_tcp.close(released)
+    after
+      :gen_tcp.close(socket)
+    end
+  end
+
+  test "replacement supervisor waits for its old listener to release the port" do
+    ip = {127, 0, 0, 1}
+    {:ok, socket} = :gen_tcp.listen(0, ip: ip, reuseaddr: true)
+    {:ok, {^ip, port}} = :inet.sockname(socket)
+    :ok = :gen_tcp.close(socket)
+
+    instance = listener(4, port: port)
+    assert {:ok, {^ip, ^port}} = VennacorMetrics.listener_status(instance)
+    old = Process.whereis(instance)
+    ended = Process.monitor(old)
+    Process.exit(old, :kill)
+    assert_receive {:DOWN, ^ended, :process, ^old, :killed}
+
+    assert {:ok, {^ip, ^port}} = wait_for_listener(instance, old, 200)
+    assert Process.whereis(instance) != old
+    assert {200, text} = request(port, "GET", "/metrics")
+    assert text =~ "hits_total 0\n"
+  end
+
+  defp wait_for_listener(instance, old, attempts) do
+    with pid when is_pid(pid) and pid != old <- Process.whereis(instance),
+         {:ok, _} = status <- VennacorMetrics.listener_status(instance),
+         %{} <- VennacorMetrics.Instance.config(instance) do
+      status
+    else
+      _ when attempts > 0 ->
+        Process.sleep(5)
+        wait_for_listener(instance, old, attempts - 1)
+
+      _ ->
+        VennacorMetrics.listener_status(instance)
+    end
+  end
+
+  test "invalid listener addresses leave recording active" do
+    for ip <- [{0, 0, 0, 0}, {8, 8, 8, 8}, {0, 0, 0, 0, 0, 0, 0, 0}] do
+      instance = listener(1, ip: ip)
+      assert {:error, :invalid_options} = VennacorMetrics.listener_status(instance)
+      assert VennacorMetrics.render(instance) =~ "hits_total 1\n"
+    end
+  end
+
+  test "private address boundaries require well-formed literal tuples" do
+    alias VennacorMetrics.Listener
+
+    for ip <- [
+          {127, 255, 255, 255},
+          {10, 0, 0, 0},
+          {172, 16, 0, 0},
+          {172, 31, 255, 255},
+          {192, 168, 0, 0},
+          {0, 0, 0, 0, 0, 0, 0, 1},
+          {0xFC00, 0, 0, 0, 0, 0, 0, 0},
+          {0xFDFF, 0, 0, 0, 0, 0, 0, 0}
+        ],
+        do: assert(Listener.private_address?(ip), inspect(ip))
+
+    for ip <- [
+          {127, 0, 0, 256},
+          {172, 15, 255, 255},
+          {172, 32, 0, 0},
+          {192, 169, 0, 0},
+          {0xFE00, 0, 0, 0, 0, 0, 0, 0},
+          {0xFC00, -1, 0, 0, 0, 0, 0, 0},
+          {0, 0, 0, 0, 0, 0xFFFF, 0x7F00, 1},
+          "localhost"
+        ],
+        do: refute(Listener.private_address?(ip), inspect(ip))
+  end
+
+  defp listener(count, options \\ [], metrics_options \\ []) do
+    options = Keyword.merge([ip: {127, 0, 0, 1}, port: 0], options)
+
+    instance =
+      Instances.start(
+        [metrics: [counter(:hits_total, "Hits")], listener: options] ++ metrics_options
+      )
+
+    VennacorMetrics.record(instance, :inc, :hits_total, count, [])
+    instance
+  end
+
+  defp request(port, method, path) do
+    {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 2_000)
+
+    try do
+      :ok =
+        :gen_tcp.send(
+          socket,
+          "#{method} #{path} HTTP/1.1\r\nHost: localhost\r\nConnection: close\r\n\r\n"
+        )
+
+      [headers, body] = socket_response(socket, []) |> String.split("\r\n\r\n", parts: 2)
+      ["HTTP/1.1", status | _] = String.split(headers, " ", parts: 3)
+      {String.to_integer(status), body}
+    after
+      :gen_tcp.close(socket)
+    end
+  end
+
+  defp socket_response(socket, chunks) do
+    case :gen_tcp.recv(socket, 0, 2_000) do
+      {:ok, bytes} -> socket_response(socket, [bytes | chunks])
+      {:error, :closed} -> chunks |> Enum.reverse() |> IO.iodata_to_binary()
+    end
+  end
 end

@@ -22,7 +22,8 @@ defmodule VennacorMetrics.Settings do
     :telemetry,
     :http_requests,
     :jobs,
-    :queue_sizes
+    :queue_sizes,
+    :listener
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
   @largest 1.7976931348623157e308
@@ -76,6 +77,7 @@ defmodule VennacorMetrics.Settings do
       http_requests: http_requests,
       jobs: jobs,
       queue_sizes: queue_sizes,
+      listener: Keyword.get(options, :listener, false),
       metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))
     }
   end
