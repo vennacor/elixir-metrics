@@ -1,6 +1,7 @@
 defmodule VennacorMetrics.Jobs do
   @moduledoc false
 
+  alias VennacorMetrics.Ecto
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Telemetry
 
@@ -31,23 +32,44 @@ defmodule VennacorMetrics.Jobs do
     ]
   end
 
-  @spec attach(atom()) :: :ok
-  def attach(instance) do
+  @spec attach(map()) :: :ok
+  def attach(%{instance: instance} = config) do
+    events = if config.ecto, do: [[:oban, :job, :start] | @events], else: @events
+
     Telemetry.attach(
       instance,
       :jobs,
-      @events,
+      events,
       "a job was not recorded",
-      fn [:oban, :job, event], measurements, %{conf: conf, job: job, state: state} ->
-        labels = [connection: connection(conf.name), queue: job.queue, job_class: job.worker]
-        status = status(event, state)
-        observe(instance, @duration, measurements.duration, [status: status] ++ labels)
-
-        if job.attempt == 1 and job.meta["snoozed"] in [nil, 0],
-          do: observe(instance, @wait, max(measurements.queue_time, 0), labels)
+      fn [:oban, :job, event], measurements, metadata ->
+        handle(event, measurements, metadata, config)
       end
     )
   end
+
+  defp handle(:start, _, metadata, config) do
+    Ecto.open_job(config.instance, config.owner, job_key(metadata))
+  end
+
+  defp handle(event, measurements, %{conf: conf, job: job} = metadata, config) do
+    instance = config.instance
+
+    if config.ecto do
+      scope = Ecto.take(instance, job_key(metadata))
+      Ecto.record(instance, scope, :job, job.worker)
+    end
+
+    if config.jobs do
+      labels = [connection: connection(conf.name), queue: job.queue, job_class: job.worker]
+      status = status(event, metadata.state)
+      observe(instance, @duration, measurements.duration, [status: status] ++ labels)
+
+      if job.attempt == 1 and job.meta["snoozed"] in [nil, 0],
+        do: observe(instance, @wait, max(measurements.queue_time, 0), labels)
+    end
+  end
+
+  defp job_key(%{conf: conf, job: job}), do: {:job, {conf.name, Map.get(job, :id), job.attempt}}
 
   @spec connection(term()) :: String.t()
   def connection(Oban), do: "oban"

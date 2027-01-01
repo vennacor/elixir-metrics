@@ -3,6 +3,7 @@ defmodule VennacorMetrics.Http do
 
   @compile {:no_warn_undefined, Plug.Conn.Status}
 
+  alias VennacorMetrics.Ecto
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Telemetry
 
@@ -25,18 +26,20 @@ defmodule VennacorMetrics.Http do
     )
   end
 
-  @spec attach(atom(), [String.t()]) :: :ok
-  def attach(instance, except) do
+  @spec attach(map()) :: :ok
+  def attach(%{instance: instance} = config) do
     Telemetry.attach(
       instance,
       :http_requests,
       @events,
       "an HTTP request was not recorded",
-      fn event, _measurements, metadata -> handle(event, metadata, instance, except) end
+      fn event, _measurements, metadata -> handle(event, metadata, config) end
     )
   end
 
-  defp handle([:phoenix, :endpoint, :start], %{conn: conn}, instance, _except) do
+  defp handle([:phoenix, :endpoint, :start], %{conn: conn}, %{instance: instance} = config) do
+    if config.ecto, do: Ecto.open(instance, config.owner, :request, true)
+
     request = %{
       start: System.monotonic_time(),
       method: if(conn.method == "HEAD", do: "HEAD"),
@@ -47,7 +50,7 @@ defmodule VennacorMetrics.Http do
     Process.put({__MODULE__, instance}, request)
   end
 
-  defp handle([:phoenix, :router_dispatch, :start], metadata, instance, _except) do
+  defp handle([:phoenix, :router_dispatch, :start], metadata, %{instance: instance}) do
     if request = Process.get({__MODULE__, instance}) do
       route = join(request.route, metadata.route)
       method = request.method || metadata.conn.method
@@ -56,27 +59,29 @@ defmodule VennacorMetrics.Http do
     end
   end
 
-  defp handle([:phoenix, :endpoint, :stop], %{conn: conn}, instance, except),
-    do: finish(instance, conn, conn.status, except)
+  defp handle([:phoenix, :endpoint, :stop], %{conn: conn}, config),
+    do: finish(config, conn, fn -> conn.status end)
 
-  defp handle([:phoenix, :error_rendered], metadata, instance, except) do
-    status = metadata.status && Plug.Conn.Status.code(metadata.status)
-    finish(instance, metadata.conn, status, except)
+  defp handle([:phoenix, :error_rendered], metadata, config) do
+    finish(config, metadata.conn, fn ->
+      metadata.status && Plug.Conn.Status.code(metadata.status)
+    end)
   end
 
-  defp finish(instance, conn, status, except) do
+  defp finish(%{instance: instance} = config, conn, status) do
     request = Process.delete({__MODULE__, instance})
+    scope = if config.ecto, do: Ecto.take(instance, :request)
+    except = config.http_requests || []
 
     if request && !conn.private[:vennacor_metrics_scrape] && conn.request_path not in except do
-      seconds = VennacorMetrics.seconds_since(request.start)
+      route = route(request)
+      Ecto.record(instance, scope, :request, route)
 
-      labels = [
-        method: method(request.method || conn.method),
-        route: route(request),
-        status: status
-      ]
-
-      VennacorMetrics.record(instance, :observe, @name, seconds, labels, :report)
+      if config.http_requests do
+        seconds = VennacorMetrics.seconds_since(request.start)
+        labels = [method: method(request.method || conn.method), route: route, status: status.()]
+        VennacorMetrics.record(instance, :observe, @name, seconds, labels, :report)
+      end
     end
   end
 

@@ -558,6 +558,51 @@ The four health and loss metrics above have fixed labels and reject `local_limit
 To roll back, stop calling `sample/2`, remove `samplers` and `diagnostics`, and restart.
 Existing queue gauges keep their schedule. Remove queries that depend on the health metrics.
 
+## Ecto database work
+
+Set `ecto` on the metrics supervisor to count repo query events within Phoenix
+requests, Oban attempts, and named callbacks. These histograms are local.
+The library only listens to telemetry and works without Ecto installed.
+
+```elixir
+{VennacorMetrics,
+ ecto: [prefixes: [[:my_app, :repo], [:my_app, :read_repo]], callbacks: [:refresh]]}
+```
+
+Use each repo's `telemetry_prefix`, without the trailing `:query` event name.
+An event override that emits elsewhere is outside these measurements. Duplicate
+prefixes are counted once. Remove the `ecto` setting or set it to `false` to
+turn the feature off. The HTTP and Oban duration options are independent.
+
+```elixir
+VennacorMetrics.Ecto.with_operation(:refresh, fn ->
+  MyApp.Repo.all(MyApp.Item)
+end)
+```
+
+Use configured names for callbacks, including LiveView callbacks. An unlisted
+name runs the function without opening a scope. Use `root: true` for a
+standalone callback that should discard an unfinished scope. Each query is
+attributed to the innermost scope in its own process. Tasks and parallel Ecto
+preloads need their own scope, or use `in_parallel: false` for the preload.
+Returns, raises, throws and exits pass through the callback wrapper unchanged.
+
+Phoenix accounts from endpoint start to the first endpoint stop or error
+rendered event. Queries after stop, including between streamed chunks, are
+outside the request. Requests without a closing event produce no observation.
+Metrics scrapes and paths excluded by `http_requests` are omitted. The request
+label uses the route template or `unmatched`. Oban counts same-process events
+between job start and stop or exception, including its own repo events in that
+window. Attempts which terminate in another process have no aggregate.
+
+Each completed scope observes `db_queries` and, when all event times are known,
+`db_query_duration_seconds`. Transaction and failed query events count too.
+`db_query_phase_seconds` and `db_rows` sum known observations, and
+`db_query_contributors` counts observed queue, execution, decode, and row
+fields. A measured zero contributes. A field with no contributors has no
+subtotal. The labels contain scope, a route, worker or configured callback
+name, and the relevant field or phase.
+
 ## Telemetry definitions
 
 If your app has `Telemetry.Metrics` definitions, for example from `MyAppWeb.Telemetry` in Phoenix, give
