@@ -398,7 +398,8 @@ any Phoenix endpoint; when Phoenix starts, its own instrumentation takes over.
 The wrapper records duration only. It records when response headers are sent,
 including for streams, or when an exception escapes before that point. It does not
 measure later chunks, and an unset connection returned without a failure produces
-no observation. Scrapes and configured excluded paths are skipped. Remove the
+no observation. The method is taken at wrapper entry, before any later method override.
+Scrapes and configured excluded paths are skipped. Remove the
 wrapper to roll back this instrumentation.
 
 ## Phoenix LiveView

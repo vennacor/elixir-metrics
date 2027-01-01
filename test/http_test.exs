@@ -437,6 +437,9 @@ defmodule VennacorMetrics.HttpTest do
     end
 
     assert text =~
+             ~s(http_response_size_bytes_count{method="GET",route="/dozen/:id",status="200"} 1)
+
+    assert text =~
              ~s(http_response_size_bytes_sum{method="GET",route="/dozen/:id",status="200"} 12)
 
     assert text =~

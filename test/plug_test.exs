@@ -319,7 +319,7 @@ defmodule VennacorMetrics.RequestTest do
   setup do
     instance =
       Instances.start(
-        http_requests: [except: ["/health"], outcomes: true, response_size: true, buckets: [0.5]]
+        http_requests: [except: ["/health"], outcomes: true, response_size: true, buckets: [0.3]]
       )
 
     %{instance: instance}
@@ -351,9 +351,13 @@ defmodule VennacorMetrics.RequestTest do
 
     text = VennacorMetrics.render(instance)
     assert text =~ ~s(route="/orders/:id",status="200"} 2)
-    assert text =~ ~s(route="/other",status="201"} 1)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="HEAD",route="/other",status="201"} 1)
+
     assert text =~ ~s(route="unmatched",status="404"} 1)
-    assert text =~ "le=\"0.5\""
+    assert text =~ "le=\"0.3\""
+    refute text =~ "le=\"0.25\""
     refute text =~ "secret-marker"
     refute text =~ "http_response_size_bytes_count"
     refute text =~ "http_request_outcomes_total{"
