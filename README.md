@@ -6,13 +6,30 @@ Prometheus metrics that never break the app that records them. It builds on the
 
 ## Install
 
-Check [Hex](https://hex.pm/packages/vennacor_metrics/0.1.0) before using
-`{:vennacor_metrics, "~> 0.1.0"}`. Until the release is verified, pin a
-reviewed Git commit in `mix.exs` and run `mix deps.get`:
+Add the dependency to `mix.exs`:
 
 ```elixir
-{:vennacor_metrics, github: "vennacor/elixir-metrics", ref: "7e3421a0be46a13b1f196eb8b30ac6a7cbb6f0e2"}
+{:vennacor_metrics, "~> 0.1.0"}
 ```
+
+Run `mix deps.get`. Elixir 1.17 and OTP 26 or newer are required. Local
+metrics need no Redis server. The [0.1.0 documentation](https://hexdocs.pm/vennacor_metrics/0.1.0/)
+was built before publication; use the Hex dependency above instead of its Git pin.
+The README on GitHub main may describe unreleased changes; use the Hex docs for
+your installed version.
+
+In `iex -S mix`, start a local counter and render it:
+
+```elixir
+metric = VennacorMetrics.Definition.counter(:jobs_total, "Jobs")
+{:ok, supervisor} = Supervisor.start_link([{VennacorMetrics, metrics: [metric]}], strategy: :one_for_one)
+VennacorMetrics.inc(:jobs_total)
+IO.puts(VennacorMetrics.render())
+```
+
+The output includes `jobs_total 1`. For an application, add the library to its
+[supervision tree](#local-metrics); see the [Phoenix instructions](#install-in-a-phoenix-app)
+for an existing child.
 
 ### Support
 
@@ -34,7 +51,7 @@ and Valkey 8 suites. The integration versions below describe the CI lock.
 
 1. Save the working application revision, including `mix.exs`, `mix.lock`,
    configuration and supervision tree. Scrape a known route and a custom counter.
-2. Once verified on Hex, replace the Git entry with the Hex dependency above.
+2. Replace the Git entry with the Hex dependency above.
    Check existing optional dependencies for compatibility even if collection
    is off. The constraints are Plug `~> 1.16`, Bandit `~> 1.12`, Jason `~> 1.4`
    and Req `~> 0.7.0`. Resolve conflicts before upgrading. Run
@@ -817,7 +834,11 @@ Configure an action allowlist to export known action names separately from
 
 The separate scrape socket opens only when the app starts with
 `VENNACOR_METRICS_LISTENER=1`. It binds to `127.0.0.1:9568` in any environment
-with that setting. For a local check:
+with that setting. Without that variable, `VennacorMetrics.listener_status()` returns `:disabled`.
+Start the app with `iex -S mix phx.server` and that variable unset. In IEx,
+`VennacorMetrics.render()` shows the HTTP count even with the listener off.
+Request a route once and compare its count before and after; a missing series counts as zero.
+For a local listener check:
 
 ```sh
 VENNACOR_METRICS_LISTENER=1 iex -S mix phx.server
@@ -830,13 +851,13 @@ With a fresh app, scrape once, request one working route and scrape again.
 For the standard home route:
 
 ```sh
-curl -fsS http://127.0.0.1:9568/metrics | grep '^erlang_vm_processes'
+curl -fsS http://127.0.0.1:9568/metrics | grep 'http_request_duration_seconds_count' || true
 curl -fsS http://127.0.0.1:4000/ >/dev/null
 curl -fsS http://127.0.0.1:9568/metrics | grep 'http_request_duration_seconds_count'
 ```
 
-The count for that route should increase by one. Use a route that returns
-200 in your app. Set up the app's database first if its endpoint requires it.
+Treat a missing series in the first scrape as zero. The count for that route
+should increase by one. Use a route that returns 200 in your app. Set up the app's database first if its endpoint requires it.
 
 For an existing app, commit or back up its application source first. Preserve
 custom reporters and handlers. If a reporter already exports HTTP metrics,
@@ -1089,6 +1110,12 @@ Check the import from that directory with Docker, curl and jq.
 ```
 
 ## Publishing 0.1.0
+
+Version 0.1.0 is published on [Hex](https://hex.pm/packages/vennacor_metrics/0.1.0/)
+with [versioned documentation](https://hexdocs.pm/vennacor_metrics/0.1.0/).
+The following records the release procedure and verification for 0.1.0; later
+releases need their own version and validation. The published archive SHA-256 is
+`22db0456dd1f329db073d92ec1db9c5148fb0fd1596cdf1134b76137290e47db`.
 
 1. From a clean checkout of the merged commit, confirm the version is unused
    on Hex and the tag is free. If taken, prepare the next unused patch and

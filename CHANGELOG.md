@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Make Hex the default installation path.
+
 ## 0.1.0
 
 - Phoenix setup with `mix vennacor_metrics.install` and an optional private scrape listener.
