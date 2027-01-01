@@ -66,6 +66,8 @@ defmodule VennacorMetrics do
 
   @type name :: atom() | String.t()
   @type labels :: keyword() | map()
+  @type listener_status ::
+          :disabled | {:ok, {:inet.ip_address(), :inet.port_number()}} | {:error, atom()}
 
   @doc "Returns the child specification to start the library in a supervision tree."
   @spec child_spec(keyword()) :: Supervisor.child_spec()
@@ -112,11 +114,11 @@ defmodule VennacorMetrics do
   def sample(name, read), do: Diagnostics.sample(__MODULE__, name, read)
 
   @doc "Returns the private listener's bound address and port, failure reason, or `:disabled`."
-  @spec listener_status(atom()) :: Listener.status()
+  @spec listener_status(atom()) :: listener_status()
   def listener_status(instance \\ __MODULE__), do: Listener.call(instance, :status)
 
   @doc "Stops and starts the private listener for an instance, returning its new status."
-  @spec restart_listener(atom()) :: Listener.status()
+  @spec restart_listener(atom()) :: listener_status()
   def restart_listener(instance \\ __MODULE__), do: Listener.call(instance, :restart)
 
   @doc "Adds 1 to a counter or gauge."
