@@ -34,7 +34,13 @@ defmodule VennacorMetrics.InstallerTest do
     tmp_dir: dir
   } do
     project(dir, @source, ":phoenix_live_view", fn ->
-      File.write!("lib/fixture_web/telemetry.ex", "custom telemetry fixture")
+      File.write!("lib/fixture_web/telemetry.ex", """
+      defmodule FixtureWeb.Telemetry do
+        alias VennacorMetrics, as: Metrics
+        def record, do: Metrics.inc(:custom_counter)
+      end
+      """)
+
       before = snapshot()
       assert capture_io(fn -> install(["--preview"]) end) =~ "LiveView detected"
       assert snapshot() == before
@@ -115,12 +121,20 @@ defmodule VennacorMetrics.InstallerTest do
 
       File.write!(@application, @source)
 
-      for child <- [
-            "{VennacorMetrics, vm_metrics: true}",
-            "Supervisor.child_spec(VennacorMetrics, id: :existing_metrics)",
-            "%{id: :existing_metrics, start: {VennacorMetrics, :start_link, [[]]}}"
+      for startup <- [
+            "children = [{VennacorMetrics, vm_metrics: true}]",
+            "children = [Supervisor.child_spec(VennacorMetrics, id: :existing_metrics)]",
+            "children = [%{id: :existing_metrics, start: {VennacorMetrics, :start_link, [[]]}}]",
+            "@metrics VennacorMetrics
+children = [{@metrics, []}]",
+            "metrics = VennacorMetrics
+children = [{metrics, []}]",
+            "alias VennacorMetrics, as: Metrics
+children = [{Metrics, []}]",
+            "children = [VennacorMetrics | rest]",
+            "children = [VennacorMetrics |> Supervisor.child_spec(id: :existing_metrics)]"
           ] do
-        File.write!("lib/fixture_web/telemetry.ex", "children = [#{child}]")
+        File.write!("lib/fixture_web/telemetry.ex", startup)
         before = snapshot()
 
         for args <- [[], ["--preview"]] do

@@ -150,11 +150,11 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
     |> Enum.reduce_while(:ok, fn path, :ok ->
       with {:ok, text} <- File.read(path),
            {:ok, source} <- parse(text),
-           false <- contains?(source, &metrics_start?/1) do
+           false <- possible_metrics_start?(source) do
         {:cont, :ok}
       else
         true ->
-          {:halt, {:error, "Existing VennacorMetrics startup in #{path} needs manual migration."}}
+          {:halt, {:error, "Possible VennacorMetrics startup in #{path} needs manual migration."}}
 
         _ ->
           {:halt, {:error, "Could not check #{path} for existing metrics startup."}}
@@ -162,19 +162,39 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
     end)
   end
 
-  defp metrics_start?({:start, {:{}, _, [module, :start_link, _]}}), do: metrics_module?(module)
-  defp metrics_start?({module, _}), do: metrics_module?(module)
+  defp possible_metrics_start?(source) do
+    {source, aliases} =
+      Macro.prewalk(source, MapSet.new(), fn
+        {:alias, _, [module, [as: {:__aliases__, _, [name]}]]} = node, aliases ->
+          if metrics_module?(module),
+            do: {nil, MapSet.put(aliases, name)},
+            else: {node, aliases}
 
-  defp metrics_start?({{:., _, [_, :child_spec]}, _, [module, _]}), do: metrics_module?(module)
-  defp metrics_start?({{:., _, [_, :start_child]}, _, [_, module]}), do: metrics_module?(module)
+        {:alias, _, [module]} = node, aliases ->
+          if metrics_module?(module), do: {nil, aliases}, else: {node, aliases}
 
-  defp metrics_start?({{:., _, [module, function]}, _, _})
-       when function in [:child_spec, :start_link],
-       do: metrics_module?(module)
+        node, aliases ->
+          {node, aliases}
+      end)
 
-  defp metrics_start?({:alias, _, [module, [as: _]]}), do: metrics_module?(module)
-  defp metrics_start?(list) when is_list(list), do: Enum.any?(list, &metrics_module?/1)
-  defp metrics_start?(_), do: false
+    metrics? = fn node ->
+      case node do
+        {:__aliases__, _, [name]} -> name == :VennacorMetrics or MapSet.member?(aliases, name)
+        _ -> metrics_module?(node)
+      end
+    end
+
+    source
+    |> Macro.prewalk(fn
+      {{:., meta, [module, function]}, call_meta, args} = node
+      when function not in [:start_link, :child_spec, :init] ->
+        if metrics?.(module), do: {{:., meta, [nil, function]}, call_meta, args}, else: node
+
+      node ->
+        node
+    end)
+    |> contains?(metrics?)
+  end
 
   defp metrics_module?(module),
     do: module == VennacorMetrics or alias_module(module) == VennacorMetrics
