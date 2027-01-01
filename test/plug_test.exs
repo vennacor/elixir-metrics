@@ -279,3 +279,213 @@ defmodule VennacorMetrics.PlugTest do
     end
   end
 end
+
+defmodule VennacorMetrics.RequestRouter do
+  use Plug.Router
+  plug(:match)
+  plug(:dispatch)
+
+  get "/items/:id" do
+    VennacorMetrics.Request.measure(
+      conn,
+      [instance: conn.private.metrics_instance, route: "/items/:id"],
+      &send_resp(&1, 200, "ok")
+    )
+  end
+
+  get "/orders/:id" do
+    VennacorMetrics.Request.measure(
+      conn,
+      [instance: conn.private.metrics_instance, route: "/orders/:id"],
+      &send_resp(&1, 200, "ok")
+    )
+  end
+
+  match _ do
+    VennacorMetrics.Request.measure(
+      conn,
+      [instance: conn.private.metrics_instance],
+      &send_resp(&1, 404, "")
+    )
+  end
+end
+
+defmodule VennacorMetrics.RequestTest do
+  use ExUnit.Case
+  import Plug.Conn
+  import Plug.Test
+  alias VennacorMetrics.{Instances, Request}
+
+  setup do
+    instance =
+      Instances.start(
+        http_requests: [except: ["/health"], outcomes: true, response_size: true, buckets: [0.5]]
+      )
+
+    %{instance: instance}
+  end
+
+  test "records fixed routes and excludes scrapes and paths", %{instance: instance} do
+    for id <- [1, 2] do
+      Request.measure(
+        conn(:get, "/orders/#{id}"),
+        [instance: instance, route: "/orders/:id"],
+        &send_resp(&1, 200, "hello world!")
+      )
+    end
+
+    Request.measure(
+      conn(:head, "/other"),
+      [instance: instance, route: "/other"],
+      &send_resp(&1, 201, "")
+    )
+
+    Request.measure(conn(:get, "/secret-marker"), [instance: instance], &send_resp(&1, 404, ""))
+    Request.measure(conn(:get, "/health"), [instance: instance], &send_resp(&1, 200, ""))
+
+    Request.measure(
+      conn(:get, "/metrics"),
+      [instance: instance],
+      &VennacorMetrics.Plug.call(&1, VennacorMetrics.Plug.init(instance: instance))
+    )
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(route="/orders/:id",status="200"} 2)
+    assert text =~ ~s(route="/other",status="201"} 1)
+    assert text =~ ~s(route="unmatched",status="404"} 1)
+    assert text =~ "le=\"0.5\""
+    refute text =~ "secret-marker"
+    refute text =~ "http_response_size_bytes_count"
+    refute text =~ "http_request_outcomes_total{"
+  end
+
+  test "only the latest wrapper records and a delayed response waits", %{instance: instance} do
+    pending =
+      Request.measure(conn(:get, "/old"), [instance: instance, route: "/old"], &resp(&1, 200, ""))
+
+    Request.measure(
+      conn(:get, "/new"),
+      [instance: instance, route: "/new"],
+      &send_resp(&1, 201, "")
+    )
+
+    send_resp(pending)
+    text = VennacorMetrics.render(instance)
+    refute text =~ "/old"
+    assert text =~ "/new"
+  end
+
+  test "Plug.Router groups IDs under fixed templates", %{instance: instance} do
+    for path <- ["/items/1", "/items/2", "/orders/3", "/unknown-secret"] do
+      conn(:get, path)
+      |> put_private(:metrics_instance, instance)
+      |> VennacorMetrics.RequestRouter.call([])
+    end
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(route="/items/:id",status="200"} 2)
+    assert text =~ ~s(route="/orders/:id",status="200"} 1)
+    assert text =~ ~s(route="unmatched",status="404"} 1)
+    refute text =~ "unknown-secret"
+  end
+
+  test "Bandit sends a prepared response and records its template", %{instance: instance} do
+    plug = fn conn, _ ->
+      route = if conn.path_info == ["orders", "1"], do: "/orders/:id", else: "unmatched"
+      Request.measure(conn, [instance: instance, route: route], &resp(&1, 200, "hello world!"))
+    end
+
+    server =
+      start_supervised!({Bandit, plug: plug, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    assert Req.get!("http://127.0.0.1:#{port}/orders/1", retry: false).body == "hello world!"
+    assert VennacorMetrics.render(instance) =~ ~s(route="/orders/:id",status="200"} 1)
+  end
+
+  test "Phoenix start supersedes the wrapper", %{instance: instance} do
+    Request.measure(conn(:get, "/nested"), [instance: instance, route: "/outer"], fn conn ->
+      :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+      conn = send_resp(conn, 200, "")
+      :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
+      conn
+    end)
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(route="unmatched",status="200"} 1)
+    refute text =~ "/outer"
+  end
+
+  test "chunked headers record once before chunks", %{instance: instance} do
+    Request.measure(conn(:get, "/stream"), [instance: instance, route: "/stream"], fn conn ->
+      conn = send_chunked(conn, 200)
+      assert VennacorMetrics.render(instance) =~ ~s(route="/stream",status="200"} 1)
+      {:ok, conn} = chunk(conn, "one")
+      {:ok, conn} = chunk(conn, "two")
+      conn
+    end)
+
+    assert VennacorMetrics.render(instance) =~ ~s(route="/stream",status="200"} 1)
+  end
+
+  test "stray Phoenix terminal cannot finish wrapper", %{instance: instance} do
+    Request.measure(conn(:get, "/plain"), [instance: instance, route: "/plain"], fn conn ->
+      :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: %{conn | status: 201}})
+      send_resp(conn, 202, "")
+    end)
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(route="/plain",status="202"} 1)
+    refute text =~ ~s(status="201")
+  end
+
+  test "nested wrappers and unset returns cannot record stale measurements", %{instance: instance} do
+    Request.measure(conn(:get, "/nested"), [instance: instance, route: "/outer"], fn conn ->
+      Request.measure(conn, [instance: instance, route: "/inner"], &send_resp(&1, 200, ""))
+    end)
+
+    Request.measure(conn(:get, "/unset"), [instance: instance, route: "/unset"], & &1)
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(route="/inner",status="200"} 1)
+    refute text =~ "/outer"
+    refute text =~ "/unset"
+  end
+
+  test "throws and exits retain their original values", %{instance: instance} do
+    assert catch_throw(
+             Request.measure(conn(:get, "/throw"), [instance: instance, route: "/throw"], fn _ ->
+               throw(:oops)
+             end)
+           ) == :oops
+
+    assert catch_exit(
+             Request.measure(conn(:get, "/exit"), [instance: instance, route: "/exit"], fn _ ->
+               exit(:oops)
+             end)
+           ) == :oops
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(route="/throw",status="500"} 1)
+    assert text =~ ~s(route="/exit",status="500"} 1)
+  end
+
+  test "records failures once without changing them", %{instance: instance} do
+    assert_raise Plug.BadRequestError, fn ->
+      Request.measure(conn(:get, "/bad"), [instance: instance], fn _ ->
+        raise Plug.BadRequestError
+      end)
+    end
+
+    assert_raise RuntimeError, "late", fn ->
+      Request.measure(conn(:get, "/late"), [instance: instance, route: "/late"], fn c ->
+        send_resp(c, 202, "ok")
+        raise "late"
+      end)
+    end
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(route="unmatched",status="400"} 1)
+    assert text =~ ~s(route="/late",status="202"} 1)
+    refute text =~ ~s(route="/late",status="500")
+  end
+end

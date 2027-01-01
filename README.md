@@ -369,6 +369,38 @@ the original duration buckets and stop exporting the two extra metrics.
 The first page load of a LiveView is an HTTP request and is measured. The `http_requests` group
 does not measure websocket work or channels; see Phoenix LiveView below for callback metrics.
 
+## Plain Plug requests
+
+Enable `http_requests` on an instance, then wrap the responder explicitly:
+
+```elixir
+# In a Plug.Router matched handler:
+get "/orders/:id" do
+  VennacorMetrics.Request.measure(conn, [instance: ShopMetrics, route: "/orders/:id"], fn conn ->
+    send_resp(conn, 200, "order")
+  end)
+end
+
+# In a plain call/2, choose a fixed template from your own routing:
+def call(conn, instance) do
+  route = if conn.path_info == ["health"], do: "/health", else: "unmatched"
+  VennacorMetrics.Request.measure(conn, [instance: instance, route: route], fn conn ->
+    send_resp(conn, 200, "ok")
+  end)
+end
+```
+
+Supply a fixed route template from the handler, never a request path or an ID. Omit
+`route` for `unmatched`. A wrapper inside a router only measures work after it
+starts, so earlier plugs and their failures are outside its scope. Place it outside
+any Phoenix endpoint; when Phoenix starts, its own instrumentation takes over.
+
+The wrapper records duration only. It records when response headers are sent,
+including for streams, or when an exception escapes before that point. It does not
+measure later chunks, and an unset connection returned without a failure produces
+no observation. Scrapes and configured excluded paths are skipped. Remove the
+wrapper to roll back this instrumentation.
+
 ## Phoenix LiveView
 
 Enable local callback metrics and name the events whose actions may be exported:

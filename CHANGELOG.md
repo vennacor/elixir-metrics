@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Explicit duration measurements for plain Plug responders.
+
 ## 0.1.0
 
 - Phoenix setup with `mix vennacor_metrics.install` and an optional private scrape listener.
