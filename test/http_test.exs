@@ -274,7 +274,9 @@ defmodule VennacorMetrics.HttpTest do
   end
 
   test "only latency uses the replacement buckets and IDs share a series" do
-    %{instance: instance} = start_app(http_requests: [buckets: [0.123, 3], response_size: true])
+    %{instance: instance} =
+      start_app(default_buckets: [1], http_requests: [buckets: [0.123, 3], response_size: true])
+
     get(build_conn(), "/dozen/1")
     get(build_conn(), "/dozen/2")
     text = VennacorMetrics.render(instance)
@@ -290,6 +292,22 @@ defmodule VennacorMetrics.HttpTest do
 
     assert buckets(text, "http_response_size_bytes") ==
              ~w[100 400 1600 6400 25600 102400 409600 1638400 6553600 26214400 104857600 +Inf]
+  end
+
+  @tag :capture_log
+  test "a rejected size leaves outcomes and later requests intact" do
+    %{instance: instance} =
+      start_app(
+        http_requests: [response_size: true, outcomes: true],
+        local_limits: [http_response_size_bytes: [allowed_values: [route: ["/dozen/:id"]]]]
+      )
+
+    get(build_conn(), "/users/1")
+    assert_outcome(instance, "GET", "/users/:id", "2xx", "response")
+    refute VennacorMetrics.render(instance) =~ "http_response_size_bytes_count"
+    get(build_conn(), "/dozen/2")
+    assert_size(VennacorMetrics.render(instance), 12)
+    assert length(recorded(instance)) == 2
   end
 
   test "a multipart parser error preserves the explicit body read timeout" do

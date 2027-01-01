@@ -11,12 +11,18 @@ defmodule VennacorMetrics.Http do
   @outcomes "http_request_outcomes_total"
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2, 2.5, 5, 7.5, 10]
   @methods ~w[GET HEAD POST PUT PATCH DELETE OPTIONS]
+  @record_events [[:phoenix, :endpoint, :stop], [:phoenix, :error_rendered]]
   @events [
-    [:phoenix, :endpoint, :start],
-    [:phoenix, :router_dispatch, :start],
-    [:phoenix, :endpoint, :stop],
-    [:phoenix, :error_rendered]
-  ]
+            [:phoenix, :endpoint, :start],
+            [:phoenix, :router_dispatch, :start]
+          ] ++ @record_events
+
+  def subscriptions(definitions) do
+    Enum.map(definitions, fn
+      %{name: @size} -> {@size, [[:phoenix, :endpoint, :stop]]}
+      %{name: name} -> {name, @record_events}
+    end)
+  end
 
   @spec definitions(map()) :: [Definition.t()]
   def definitions(options) do
@@ -184,8 +190,8 @@ defmodule VennacorMetrics.Http do
     end
   end
 
-  defp method(method) when method in @methods, do: method
-  defp method(_method), do: "OTHER"
+  def method(method) when method in @methods, do: method
+  def method(_method), do: "OTHER"
 
   defp route(%{plug: nil}), do: "unmatched"
 

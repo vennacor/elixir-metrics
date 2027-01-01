@@ -36,6 +36,141 @@ defmodule VennacorMetrics.TelemetryTest do
   end
 
   describe "the kinds" do
+    test "selected summaries observe converted durations with filters and tags" do
+      definition =
+        summary("shop.order.duration",
+          unit: {:native, :second},
+          tags: [:status],
+          tag_values: fn metadata -> %{status: metadata.code} end,
+          keep: fn metadata -> metadata.keep end,
+          reporter_options: [prometheus_type: :histogram, buckets: [0.2, 0.5]]
+        )
+
+      instance = start([definition])
+
+      for ms <- [100, 300],
+          do:
+            send_event(%{duration: System.convert_time_unit(ms, :millisecond, :native)}, %{
+              code: 200,
+              keep: true
+            })
+
+      send_event(%{}, %{code: 200, keep: true})
+      send_event(%{duration: nil}, %{code: 200, keep: true})
+      send_event(%{duration: 1}, %{code: 200, keep: false})
+      result = samples(instance)
+      assert ~s(shop_order_duration_bucket{status="200",le="0.2"} 1) in result
+      assert ~s(shop_order_duration_bucket{status="200",le="0.5"} 2) in result
+      assert ~s(shop_order_duration_bucket{status="200",le="+Inf"} 2) in result
+      assert ~s(shop_order_duration_count{status="200"} 2) in result
+      assert ~s(shop_order_duration_sum{status="200"} 0.4) in result
+      Testing.fake(instance: instance)
+
+      send_event(%{duration: System.convert_time_unit(300, :millisecond, :native)}, %{
+        code: 200,
+        keep: true
+      })
+
+      assert [%{operation: :observe, value: value}] = Fake.calls({instance, self()})
+      assert_in_delta value, 0.3, 1.0e-9
+    end
+
+    test "selected summaries reject missing buckets and duplicate subscriptions" do
+      selected =
+        summary("shop.order.price", reporter_options: [prometheus_type: :histogram, buckets: [1]])
+
+      missing = summary("shop.order.price", reporter_options: [prometheus_type: :histogram])
+
+      assert error(telemetry: [counter("shop.order.count"), missing]) =~
+               "requires explicit buckets"
+
+      distribution = distribution("shop.order.price", reporter_options: [buckets: [1]])
+
+      for definitions <- [
+            [selected, distribution],
+            [distribution, selected],
+            [selected, selected]
+          ] do
+        assert error(telemetry: definitions) =~ "duplicate subscriptions"
+      end
+
+      invalid =
+        summary("shop.order.price",
+          reporter_options: [prometheus_type: :histogram, buckets: [2, 1]]
+        )
+
+      assert error(telemetry: [invalid]) =~ "buckets must be finite and ascending"
+
+      instance = start([summary("shop.order.price"), distribution])
+      send_event(%{price: 0.5})
+      assert "shop_order_price_count 1" in samples(instance)
+
+      other =
+        summary("shop.order.price",
+          event_name: [:shop, :other],
+          reporter_options: [prometheus_type: :histogram, buckets: [1]]
+        )
+
+      start([selected, other])
+    end
+
+    test "selected summaries cannot duplicate enabled built-in subscriptions" do
+      for {setting, name, events} <- [
+            {{:http_requests, [response_size: true]}, "http_response_size_bytes",
+             [[:phoenix, :endpoint, :stop]]},
+            {{:http_requests, [outcomes: true]}, "http_request_outcomes_total",
+             [[:phoenix, :endpoint, :stop], [:phoenix, :error_rendered]]},
+            {{:http_requests, true}, "http_request_duration_seconds",
+             [[:phoenix, :endpoint, :stop], [:phoenix, :error_rendered]]},
+            {{:jobs, true}, "queue_job_duration_seconds",
+             [[:oban, :job, :stop], [:oban, :job, :exception]]},
+            {{:jobs, true}, "queue_job_wait_seconds",
+             [[:oban, :job, :stop], [:oban, :job, :exception]]}
+          ],
+          event <- events,
+          namespace <- ["", "app"] do
+        exported = if namespace == "", do: name, else: namespace <> "_" <> name
+
+        selected =
+          summary(exported,
+            event_name: event,
+            reporter_options: [prometheus_type: :histogram, buckets: [1]]
+          )
+
+        assert error([
+                 setting,
+                 telemetry: [counter("shop.order.count"), selected],
+                 namespace: namespace
+               ]) =~ "duplicate subscriptions"
+      end
+
+      [http] = VennacorMetrics.Http.definitions(%{buckets: [0.123]})
+
+      selected =
+        summary("http_request_duration_seconds",
+          event_name: [:other],
+          tags: http.options[:labels],
+          reporter_options: [prometheus_type: :histogram, buckets: http.options[:buckets]]
+        )
+
+      start([selected], http_requests: [buckets: [0.123]])
+      assert error(telemetry: [selected], http_requests: true) =~ "already defined differently"
+    end
+
+    test "size subscriptions only overlap endpoint stop when enabled" do
+      [_, size] = VennacorMetrics.Http.definitions(%{response_size: true})
+
+      selected =
+        summary(size.name,
+          event_name: [:phoenix, :error_rendered],
+          tags: size.options[:labels],
+          reporter_options: [prometheus_type: :histogram, buckets: size.options[:buckets]]
+        )
+
+      start([selected], http_requests: [response_size: true])
+      start([%{selected | event_name: [:phoenix, :endpoint, :stop]}], http_requests: true)
+    end
+
     test "a counter adds 1 for each event, whatever it measures" do
       instance = start([counter("shop.order.count", description: "Orders")])
       for measurements <- [%{}, %{count: 5}, %{count: "x"}], do: send_event(measurements)
@@ -366,6 +501,46 @@ defmodule VennacorMetrics.TelemetryTest do
   end
 
   describe "definitions of one name" do
+    test "direct calls and events share limits under either name" do
+      definitions = [counter("shop.order.count", tags: [:id])]
+
+      options = [
+        namespace: "shop",
+        metrics: [Definition.counter(:order_count, "", labels: [:id])]
+      ]
+
+      limits = [max_series: 1, allowed_values: [id: [1, 2]]]
+
+      assert error(
+               [
+                 telemetry: definitions,
+                 local_limits: [order_count: limits, shop_order_count: limits]
+               ] ++ options
+             ) == "duplicate local limit"
+
+      instance = start(definitions, [local_limits: [shop_order_count: limits]] ++ options)
+
+      messages = [
+        "metric [order_count]: label value is not allowed",
+        "metric [order_count]: local series limit reached"
+      ]
+
+      events = fn ->
+        send_event(%{}, %{id: "secret"})
+        VennacorMetrics.record(instance, :inc, :order_count, 1, id: "1")
+        send_event(%{}, %{id: 2})
+        send_event(%{}, %{id: 1})
+      end
+
+      assert logged(events) == messages
+      assert samples(instance) == [~s(shop_order_count{id="1"} 2)]
+
+      Testing.fake(instance: instance)
+      assert logged(events) == []
+      Testing.assert_incremented(:shop_order_count, instance: instance, by: 2)
+      assert Fake.stop({instance, self()}) == messages
+    end
+
     test "share a metric when they agree" do
       instance =
         start(
@@ -466,6 +641,23 @@ defmodule VennacorMetrics.TelemetryTest do
 
   describe "handlers" do
     @definitions [event_name: [:shop, :order]]
+
+    test "a selected summary observes once after a restart" do
+      definition =
+        summary("shop.order.duration",
+          reporter_options: [prometheus_type: :histogram, buckets: [1]]
+        )
+
+      instance = start([definition])
+      owner = VennacorMetrics.Instance.config(instance).owner
+      monitor = Process.monitor(owner)
+      Process.exit(owner, :kill)
+      assert_receive {:DOWN, ^monitor, _, _, _}
+      wait_until(fn -> VennacorMetrics.Instance.config(instance)[:owner] not in [nil, owner] end)
+      :sys.get_state(VennacorMetrics.Instance.config(instance).owner)
+      send_event(%{duration: 0.5})
+      assert "shop_order_duration_count 1" in samples(instance)
+    end
 
     test "are gone after a stop" do
       instance = start([counter("shop.a", @definitions), counter("shop.b", @definitions)])

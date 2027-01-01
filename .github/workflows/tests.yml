@@ -43,8 +43,13 @@ jobs:
       - run: mix compile --warnings-as-errors
       - run: mix deps.unlock --check-unused
       - run: mix test --warnings-as-errors
-      - run: mix hex.build
+      - name: Check browser reports from the Hex package
         if: matrix.newest
+        run: |
+          node --test test/browser_test.mjs
+          mix hex.build
+          tar -xOf vennacor_metrics-*.tar contents.tar.gz | tar -xz -C "$RUNNER_TEMP" priv/static/browser.mjs
+          BROWSER_MODULE="$RUNNER_TEMP/priv/static/browser.mjs" mix test test/browser_test.exs --warnings-as-errors
 
   redis:
     runs-on: ubuntu-latest
