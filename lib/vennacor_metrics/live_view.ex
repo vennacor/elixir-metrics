@@ -17,7 +17,10 @@ defmodule VennacorMetrics.LiveView do
         raise "use VennacorMetrics.LiveView after use Phoenix.LiveView"
       end
 
-      @before_compile VennacorMetrics.LiveView
+      unless Module.get_attribute(__MODULE__, :vennacor_metrics_live_view) do
+        @vennacor_metrics_live_view true
+        @before_compile VennacorMetrics.LiveView
+      end
     end
   end
 
@@ -65,22 +68,15 @@ defmodule VennacorMetrics.LiveView do
   end
 
   @doc false
-  def attach(instance, actions) do
+  def attach(instance, _actions) do
     Telemetry.attach(
       instance,
       :live_view,
-      [@callback_event, @join_event],
+      [@callback_event ++ [instance], @join_event],
       "a LiveView measurement was not recorded",
       fn
-        @callback_event, %{duration: duration}, metadata ->
-          action =
-            if metadata.callback == :handle_event,
-              do:
-                if(Process.get({__MODULE__, metadata.action_ref}) in actions,
-                  do: Process.get({__MODULE__, metadata.action_ref}),
-                  else: "other"
-                ),
-              else: ""
+        event, %{duration: duration}, metadata when event != @join_event ->
+          action = metadata.action
 
           labels = [
             view: inspect(metadata.view),
@@ -140,19 +136,25 @@ defmodule VennacorMetrics.LiveView do
   end
 
   defp emit(start, view, callback, action, phase, outcome) do
-    ref = make_ref()
-    Process.put({__MODULE__, ref}, action)
+    duration = System.monotonic_time() - start
 
-    try do
-      :telemetry.execute(@callback_event, %{duration: System.monotonic_time() - start}, %{
+    for %{id: {VennacorMetrics, instance, :live_view}, event_name: event} <-
+          :telemetry.list_handlers(@callback_event),
+        %{live_view: actions} when is_list(actions) <- [VennacorMetrics.Instance.config(instance)] do
+      action =
+        if callback == :handle_event,
+          do: if(action in actions, do: action, else: "other"),
+          else: ""
+
+      :telemetry.execute(event, %{duration: duration}, %{
         view: view,
         callback: callback,
-        action_ref: ref,
+        action: action,
         phase: phase,
         outcome: outcome
       })
-    after
-      Process.delete({__MODULE__, ref})
     end
+
+    :ok
   end
 end

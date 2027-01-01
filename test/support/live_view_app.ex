@@ -2,6 +2,7 @@ defmodule VennacorMetrics.LiveViewApp do
   defmodule View do
     use Phoenix.LiveView
     use VennacorMetrics.LiveView
+    use VennacorMetrics.LiveView
 
     def mount(_params, _session, socket) do
       report(:mount, socket)

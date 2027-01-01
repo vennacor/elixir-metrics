@@ -64,6 +64,15 @@ defmodule VennacorMetrics.LiveViewTest do
 
     assert_observed(:http_request_duration_seconds, times: 1, instance: instance)
     render_hook(view, "add", %{})
+    assert_receive {:callback, %{phase: :connected, callback: :handle_event}}
+    assert_receive {:callback, %{phase: :connected, callback: :render}}
+
+    assert_observed(:live_view_callback_duration_seconds,
+      times: 2,
+      labels: [callback: "render", phase: "connected"],
+      instance: instance
+    )
+
     assert_observed(:http_request_duration_seconds, times: 1, instance: instance)
 
     assert_observed(:live_view_callback_duration_seconds,
@@ -150,19 +159,19 @@ defmodule VennacorMetrics.LiveViewTest do
 
     :telemetry.attach(
       id,
-      [:vennacor_metrics, :live_view, :callback],
-      fn _, _, metadata, pid -> send(pid, {:metric_event, metadata}) end,
+      [:vennacor_metrics, :live_view, :callback, instance],
+      fn _, _, metadata, pid -> send(pid, {:metric_event, metadata, Process.get()}) end,
       self()
     )
 
     on_exit(fn -> :telemetry.detach(id) end)
     assert {:noreply, _} = View.handle_event("outer", %{}, %{transport_pid: self()})
-    assert_receive {:metric_event, inner}
-    assert_receive {:metric_event, outer}
-    refute Map.has_key?(inner, :action)
-    refute Map.has_key?(outer, :action)
-    assert Process.get({LiveView, inner.action_ref}) == nil
-    assert Process.get({LiveView, outer.action_ref}) == nil
+    assert_receive {:metric_event, inner, inner_dictionary}
+    assert_receive {:metric_event, outer, outer_dictionary}
+    assert inner.action == "other"
+    assert outer.action == "other"
+    refute Enum.any?(inner_dictionary, fn {_, value} -> value in ["fail", "outer"] end)
+    refute Enum.any?(outer_dictionary, fn {_, value} -> value in ["fail", "outer"] end)
 
     assert_observed(:live_view_callback_duration_seconds,
       times: 1,
@@ -211,6 +220,19 @@ defmodule VennacorMetrics.LiveViewTest do
              :telemetry.list_handlers([]),
              &match?({VennacorMetrics, ^instance, :live_view}, &1.id)
            )
+
+    id = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      id,
+      [:vennacor_metrics, :live_view, :callback, instance],
+      fn _, _, metadata, pid -> send(pid, {:unexpected, metadata}) end,
+      self()
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    View.handle_event("unlisted-secret", %{}, %{transport_pid: self()})
+    refute_receive {:unexpected, _}, 10
   end
 
   test "restarting and disabling removes handlers" do
