@@ -137,3 +137,25 @@ tests:
       - {alertname: ElixirCollectorMissing, eval_time: 5m, exp_alerts: []}
       - {alertname: ElixirHighErrorRatio, eval_time: 5m, exp_alerts: []}
       - {alertname: ElixirQueueWait, eval_time: 5m, exp_alerts: []}
+  - name: scrape between evaluations changes both queue panels together
+    interval: 5s
+    input_series:
+      - series: 'shop_metrics_collect_last_success_timestamp_seconds{app="shop",environment="test",instance="a",gauge="queue_sizes:oban"}'
+        values: '0+5x4'
+      - series: 'shop_queue_size{app="shop",environment="test",instance="a",connection="oban",queue="mail",state="pending"}'
+        values: '3+0x3 0'
+      - series: 'shop_queue_oldest_pending_job_age_seconds{app="shop",environment="test",instance="a",connection="oban",queue="mail"}'
+        values: '45+5x3 0'
+    promql_expr_test:
+      - expr: sum(elixir:pending_jobs)
+        eval_time: 20s
+        exp_samples: [{labels: '{}', value: 3}]
+      - expr: sum(elixir:pending_age_seconds)
+        eval_time: 20s
+        exp_samples: [{labels: '{}', value: 60}]
+      - expr: sum(elixir:pending_jobs)
+        eval_time: 30s
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: sum(elixir:pending_age_seconds)
+        eval_time: 30s
+        exp_samples: [{labels: '{}', value: 0}]

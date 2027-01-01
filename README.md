@@ -939,6 +939,7 @@ Tune these examples in the rules file. Each condition must hold for two minutes.
 - **ElixirQueueWait** fires above 300 seconds for the oldest pending job.
   Check paused queues and worker capacity. Depth and age use one newest
   complete snapshot per connection across jobs, including empty snapshots.
+  Both update together at each 15-second rule evaluation.
   Either target can win a tie. Keep clocks synchronized. At 60 seconds old
   a snapshot expires, even if the last scrape still reports success.
 - **ElixirCollectorMissing** fires when no replica has a success newer than

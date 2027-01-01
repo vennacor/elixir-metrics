@@ -21,6 +21,12 @@ groups:
               "connection", "$1", "gauge", "queue_sizes:(.+)"
             )
           )
+      - record: elixir:pending_jobs
+        expr: |
+          max by (app, environment, connection, queue) (
+            {__name__=~".+_queue_size", state="pending"}
+            and on (app, environment, job, instance, connection) elixir:queue_snapshot_seconds
+          )
       - record: elixir:pending_age_seconds
         expr: |
           max by (app, environment, connection, queue) (

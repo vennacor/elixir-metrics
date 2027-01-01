@@ -259,7 +259,7 @@
       "targets": [
         {
           "refId": "A",
-          "expr": "max by (connection, queue) (${app}_queue_size{app=\"$app\",environment=\"$environment\",state=\"pending\"} and on (app, environment, job, instance, connection) elixir:queue_snapshot_seconds{app=\"$app\",environment=\"$environment\"})",
+          "expr": "elixir:pending_jobs{app=\"$app\",environment=\"$environment\"}",
           "legendFormat": "{{connection}} / {{queue}}"
         }
       ]
