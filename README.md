@@ -14,7 +14,9 @@ Add the dependency to `mix.exs`:
 
 Run `mix deps.get`. Elixir 1.17 and OTP 26 or newer are required. Local
 metrics need no Redis server. The [0.1.0 documentation](https://hexdocs.pm/vennacor_metrics/0.1.0/)
-describes the released version; this main branch may describe upcoming changes.
+was built before publication; use the Hex dependency above instead of its Git pin.
+The README on GitHub main may describe unreleased changes; use the Hex docs for
+your installed version.
 
 In `iex -S mix`, start a local counter and render it:
 
@@ -833,7 +835,8 @@ Configure an action allowlist to export known action names separately from
 The separate scrape socket opens only when the app starts with
 `VENNACOR_METRICS_LISTENER=1`. It binds to `127.0.0.1:9568` in any environment
 with that setting. Without that variable, `VennacorMetrics.listener_status()` returns `:disabled`.
-In IEx, `VennacorMetrics.render()` shows the HTTP count even with the listener off.
+Start the app with `iex -S mix phx.server` and that variable unset. In IEx,
+`VennacorMetrics.render()` shows the HTTP count even with the listener off.
 Request a route once and compare its count before and after; a missing series counts as zero.
 For a local listener check:
 
