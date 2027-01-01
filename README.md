@@ -748,6 +748,72 @@ If one of the functions fails, a tag is missing or a value is not a number, only
 This is reported and never raises, whatever `mistakes` is, and later events are still recorded. A
 [fake](#testing) catches events too, and then such a mistake fails the test at its end.
 
+## Install in a Phoenix app
+
+Add `{:vennacor_metrics, github: "vennacor/elixir-metrics"}` to your app's
+dependencies. In a standard single-app Phoenix 1.8 project using Bandit, run:
+
+```sh
+mix deps.get
+mix vennacor_metrics.install --preview
+mix vennacor_metrics.install
+```
+
+Preview prints the proposed application source without changing project files.
+Mix can populate its build cache while loading the task. The installer adds
+one child at the start of the supervision list. It keeps existing children,
+the endpoint, and telemetry handlers intact. Run the task again to check the
+generated wiring. If you customize the child or the layout is unsupported,
+the task reports how to wire the child manually and leaves the files alone.
+
+The generated child records VM and Phoenix HTTP metrics in every environment.
+It uses Phoenix endpoint events even when Bandit also emits request events.
+It uses local storage, so no Redis server is needed. With Ecto SQL, it reads
+`:ecto_repos` and their telemetry prefixes from compile-time config, falling
+back to each repo module's default prefix. Set the `ecto: [prefixes: [...]]`
+option manually for repos or overrides installed in `runtime.exs` or
+`Repo.init/2`. The task reports a direct LiveView dependency and leaves view
+code intact. To collect callbacks, add `live_view: true` to the child and
+`use VennacorMetrics.LiveView` after `use Phoenix.LiveView` in selected views.
+Configure an action allowlist to export known action names separately from
+`other`.
+
+The separate scrape socket opens only when the app starts with
+`VENNACOR_METRICS_LISTENER=1`. It binds to `127.0.0.1:9568` in any environment
+with that setting. For a local check:
+
+```sh
+VENNACOR_METRICS_LISTENER=1 iex -S mix phx.server
+```
+
+In IEx, check that `VennacorMetrics.listener_status()` returns
+`{:ok, {{127, 0, 0, 1}, 9568}}`. If the port is already occupied, recording
+continues. Free it or choose another loopback port in the child options.
+With a fresh app, scrape once, request one working route and scrape again.
+For the standard home route:
+
+```sh
+curl -fsS http://127.0.0.1:9568/metrics | grep '^erlang_vm_processes'
+curl -fsS http://127.0.0.1:4000/ >/dev/null
+curl -fsS http://127.0.0.1:9568/metrics | grep 'http_request_duration_seconds_count'
+```
+
+The count for that route should increase by one. Use a route that returns
+200 in your app. Set up the app's database first if its endpoint requires it.
+
+For an existing app, commit or back up its application source first. Preserve
+custom reporters and handlers. If a reporter already exports HTTP metrics,
+review its subscriptions before enabling collection for the same dashboard.
+For an existing VennacorMetrics child, merge the options into that child
+manually. Use the private listener rather than exposing a scrape through the
+public endpoint.
+
+To close the scrape socket, unset `VENNACOR_METRICS_LISTENER` and restart.
+To roll back the installer, remove the added child or restore that hunk
+from your backup, remove any optional instrumentation you added, and restart.
+If nothing else uses the dependency, remove its declaration and unlock it
+with `mix deps.unlock vennacor_metrics`.
+
 ## Serving the metrics
 
 `VennacorMetrics.Plug` serves the metrics on one path. In Phoenix, put it in the endpoint, above the
