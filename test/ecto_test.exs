@@ -29,6 +29,8 @@ defmodule VennacorMetrics.EctoTest do
     assert text =~ ~s(db_queries_sum{#{labels}} 3)
     assert text =~ ~s(db_queries_count{#{labels}} 1)
     assert text =~ ~s(db_query_duration_seconds_sum{#{labels}} 0.03)
+    assert text =~ ~s(db_query_duration_seconds_bucket{#{labels},le="0.75"} 1\n)
+    assert text =~ ~s(db_query_phase_seconds_bucket{#{labels},phase="decode",le="0.75"} 1\n)
     assert text =~ ~s(db_query_phase_seconds_sum{#{labels},phase="decode"} 0.01)
     assert text =~ ~s(db_query_contributors_sum{#{labels},field="decode"} 2)
     assert text =~ ~s(db_query_contributors_sum{#{labels},field="queue"} 1)
