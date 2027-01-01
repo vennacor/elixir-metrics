@@ -59,6 +59,17 @@ defmodule VennacorMetrics.Settings do
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
 
+    subscriptions =
+      if(http_requests, do: Http.subscriptions(), else: []) ++
+        if(jobs, do: Jobs.subscriptions(), else: [])
+
+    telemetry =
+      Definitions.select(
+        telemetry,
+        subscriptions,
+        namespace(Keyword.get(options, :namespace, ""), "namespace")
+      )
+
     queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
 
     built_in =
