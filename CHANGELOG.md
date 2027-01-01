@@ -1,6 +1,10 @@
 # Changelog
 
-## Unreleased
+## 0.1.0
+
+- Phoenix setup with `mix vennacor_metrics.install` and an optional private scrape listener.
+- Opt-in Req call, retry and failure measurements.
+- Grafana dashboard and Prometheus rules in the repository only.
 
 - Add opt-in LiveView callback metrics and explicit join attempt recording.
 - Opt-in browser readiness and recovery metrics with a packaged ES module and ingestion Plug.
