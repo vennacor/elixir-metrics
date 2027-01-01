@@ -149,11 +149,16 @@ defmodule VennacorMetrics.TelemetryTest do
 
     test "selected summaries cannot duplicate enabled built-in subscriptions" do
       for {setting, name, events} <- [
-            {:http_requests, "http_request_duration_seconds",
+            {{:http_requests, [response_size: true]}, "http_response_size_bytes",
+             [[:phoenix, :endpoint, :stop]]},
+            {{:http_requests, [outcomes: true]}, "http_request_outcomes_total",
              [[:phoenix, :endpoint, :stop], [:phoenix, :error_rendered]]},
-            {:jobs, "queue_job_duration_seconds",
+            {{:http_requests, true}, "http_request_duration_seconds",
+             [[:phoenix, :endpoint, :stop], [:phoenix, :error_rendered]]},
+            {{:jobs, true}, "queue_job_duration_seconds",
              [[:oban, :job, :stop], [:oban, :job, :exception]]},
-            {:jobs, "queue_job_wait_seconds", [[:oban, :job, :stop], [:oban, :job, :exception]]}
+            {{:jobs, true}, "queue_job_wait_seconds",
+             [[:oban, :job, :stop], [:oban, :job, :exception]]}
           ],
           event <- events,
           namespace <- ["", "app"] do
@@ -166,13 +171,13 @@ defmodule VennacorMetrics.TelemetryTest do
           )
 
         assert error([
-                 {setting, true},
+                 setting,
                  telemetry: [counter("shop.order.count"), selected],
                  namespace: namespace
                ]) =~ "duplicate subscriptions"
       end
 
-      http = VennacorMetrics.Http.definition()
+      [http] = VennacorMetrics.Http.definitions(%{buckets: [0.123]})
 
       selected =
         summary("http_request_duration_seconds",
@@ -181,7 +186,22 @@ defmodule VennacorMetrics.TelemetryTest do
           reporter_options: [prometheus_type: :histogram, buckets: http.options[:buckets]]
         )
 
-      start([selected], http_requests: true)
+      start([selected], http_requests: [buckets: [0.123]])
+      assert error(telemetry: [selected], http_requests: true) =~ "already defined differently"
+    end
+
+    test "size subscriptions only overlap endpoint stop when enabled" do
+      [_, size] = VennacorMetrics.Http.definitions(%{response_size: true})
+
+      selected =
+        summary(size.name,
+          event_name: [:phoenix, :error_rendered],
+          tags: size.options[:labels],
+          reporter_options: [prometheus_type: :histogram, buckets: size.options[:buckets]]
+        )
+
+      start([selected], http_requests: [response_size: true])
+      start([%{selected | event_name: [:phoenix, :endpoint, :stop]}], http_requests: true)
     end
 
     test "a counter adds 1 for each event, whatever it measures" do

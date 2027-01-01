@@ -12,7 +12,12 @@ defmodule VennacorMetrics.LiveViewTest do
   @endpoint Endpoint
 
   setup do
-    instance = Instances.start(live_view: [actions: ["add"]], http_requests: true)
+    instance =
+      Instances.start(
+        live_view: [actions: ["add"]],
+        http_requests: [outcomes: true, response_size: true]
+      )
+
     fake(instance: instance)
     start_supervised!({Phoenix.PubSub, name: VennacorMetrics.LiveViewPubSub})
 
@@ -63,6 +68,8 @@ defmodule VennacorMetrics.LiveViewTest do
     end
 
     assert_observed(:http_request_duration_seconds, times: 1, instance: instance)
+    assert_observed(:http_response_size_bytes, times: 1, instance: instance)
+    assert_incremented(:http_request_outcomes_total, by: 1, instance: instance)
     render_hook(view, "add", %{})
     assert_receive {:callback, %{phase: :connected, callback: :handle_event}}
     assert_receive {:callback, %{phase: :connected, callback: :render}}
@@ -74,6 +81,8 @@ defmodule VennacorMetrics.LiveViewTest do
     )
 
     assert_observed(:http_request_duration_seconds, times: 1, instance: instance)
+    assert_observed(:http_response_size_bytes, times: 1, instance: instance)
+    assert_incremented(:http_request_outcomes_total, by: 1, instance: instance)
 
     assert_observed(:live_view_callback_duration_seconds,
       times: 1,

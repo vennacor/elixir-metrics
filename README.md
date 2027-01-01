@@ -287,6 +287,47 @@ other paths, give them in full:
 {VennacorMetrics, namespace: "mailer", http_requests: [except: ["/health"]]}
 ```
 
+You can choose the duration buckets in seconds and enable two more local metrics independently.
+All three use the same path exclusions and route templates. None needs Redis.
+
+```elixir
+{VennacorMetrics,
+ namespace: "mailer",
+ http_requests: [
+   except: ["/health"],
+   buckets: [0.05, 0.1, 0.25, 0.5, 1, 3],
+   response_size: true,
+   outcomes: true
+ ]}
+```
+
+- `buckets` replaces the entire duration list. Give finite, strictly increasing boundaries.
+  The library adds `+Inf`. Keep the same boundaries across instances when combining histograms.
+- `mailer_http_response_size_bytes` uses the duration labels and its own byte buckets. It counts
+  the prepared body before adapter compression, without headers or framing. HEAD and bodyless
+  responses such as 204 and 304 count as zero. For files and streams it uses a single valid
+  Content-Length if present. It never reads a file or buffers chunks to find a length.
+  Without a known size or a response-start event, it records no size.
+- `mailer_http_request_outcomes_total` counts each request once with `method`, `route`,
+  `status_class` (1xx through 5xx, empty if unknown) and `outcome`. An ordinary answer,
+  including an unmatched 404 or a sent 500, counts as `response` even if the app later raises.
+  Failures before dispatch count as `pre_route_error`, and failures after dispatch as `error`,
+  even when Phoenix renders an error page. Only explicit timeout reasons count as `timeout`,
+  including `Plug.TimeoutError`, Bandit request timeout errors and `:timeout` or
+  `{:timeout, details}` exits.
+
+Bandit and Cowboy can only report what reaches Plug and Phoenix. A disconnected client or
+a stalled upload may leave no terminal event and therefore no outcome. Phoenix sometimes
+reports only the error and its intended status, with no observable response body. For a
+router pipeline that raises without a dispatch exception, classification relies on the
+error assigns Phoenix puts on the rendered page.
+
+To roll back, remove `buckets`, `response_size` and `outcomes`, keeping any `except` list,
+or return to `http_requests: true` if there are no exclusions. Remove any `local_limits` entries for the
+disabled metrics. Restart the app to restore
+the original duration buckets and stop exporting the two extra metrics.
+
+
 The first page load of a LiveView is an HTTP request and is measured. The `http_requests` group
 does not measure websocket work or channels; see Phoenix LiveView below for callback metrics.
 
