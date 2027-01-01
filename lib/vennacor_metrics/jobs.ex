@@ -8,6 +8,9 @@ defmodule VennacorMetrics.Jobs do
   @duration "queue_job_duration_seconds"
   @wait "queue_job_wait_seconds"
   @events [[:oban, :job, :stop], [:oban, :job, :exception]]
+  @insert_events for operation <- [:insert_job, :insert_all_jobs],
+                     event <- [:start, :stop, :exception],
+                     do: [:oban, :engine, operation, event]
   @statuses %{
     success: "processed",
     failure: "released",
@@ -41,29 +44,57 @@ defmodule VennacorMetrics.Jobs do
       jobs: config.jobs
     }
 
-    events = if config.ecto, do: [[:oban, :job, :start] | @events], else: @events
+    events =
+      if config.ecto, do: [[:oban, :job, :start] | @events] ++ @insert_events, else: @events
 
     Telemetry.attach(
       instance,
       :jobs,
       events,
       "a job was not recorded",
-      fn [:oban, :job, event], measurements, metadata ->
-        handle(event, measurements, metadata, config)
+      fn
+        [:oban, :job, event], measurements, metadata ->
+          handle(event, measurements, metadata, config)
+
+        [:oban, :engine, _, event], _, %{telemetry_span_context: span} ->
+          insert(event, span, config)
       end
     )
   end
 
-  defp handle(:start, _, %{conf: conf} = metadata, config) do
-    inline? = Map.get(conf, :testing) == :inline or Map.get(conf, :engine) == Oban.Engines.Inline
-    Ecto.open_job(config.instance, config.owner, job_key(metadata), inline?)
+  defp insert(:start, span, config) do
+    Process.put({__MODULE__, config.instance}, {config.owner, [span | inserts(config)]})
+  end
+
+  defp insert(_event, span, config) do
+    key = {__MODULE__, config.instance}
+
+    case inserts(config) do
+      [^span | rest] ->
+        if rest == [], do: Process.delete(key), else: Process.put(key, {config.owner, rest})
+        Ecto.discard_job(config.instance, config.owner, span)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp inserts(config) do
+    case Process.get({__MODULE__, config.instance}) do
+      {owner, spans} when owner == config.owner -> spans
+      _ -> []
+    end
+  end
+
+  defp handle(:start, _, metadata, config) do
+    Ecto.open_job(config.instance, config.owner, job_key(metadata, config))
   end
 
   defp handle(event, measurements, %{conf: conf, job: job} = metadata, config) do
     instance = config.instance
 
     if config.ecto do
-      scope = Ecto.take(instance, job_key(metadata))
+      scope = Ecto.take(instance, job_key(metadata, config))
       Ecto.record(instance, scope, :job, job.worker)
     end
 
@@ -77,8 +108,9 @@ defmodule VennacorMetrics.Jobs do
     end
   end
 
-  defp job_key(%{conf: conf, job: job}) do
-    {:job, {conf.name, Map.get(job, :id), job.attempt, job.worker, Map.get(job, :attempted_at)}}
+  defp job_key(%{conf: conf, job: job}, config) do
+    {:job, List.first(inserts(config)),
+     {conf.name, Map.get(job, :id), job.attempt, job.worker, Map.get(job, :attempted_at)}}
   end
 
   @spec connection(term()) :: String.t()

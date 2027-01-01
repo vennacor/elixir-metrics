@@ -181,7 +181,7 @@ defmodule VennacorMetrics.EctoIntegrationTest do
     @impl true
     def perform(%{args: %{"nested" => true}, conf: conf}) do
       ObanApp.sql(:ecto_metrics_repo, "SELECT 1")
-      {:ok, _} = Oban.insert(conf.name, new(%{}))
+      {:ok, _} = Oban.Engine.insert_job(conf, new(%{}), [])
       ObanApp.sql(:ecto_metrics_repo, "SELECT 2")
       :ok
     end
@@ -369,6 +369,28 @@ defmodule VennacorMetrics.EctoIntegrationTest do
     assert text =~ ~s(db_queries_count{scope="job",name="#{worker}"} 2\n)
     assert text =~ ~s(db_queries_sum{scope="job",name="#{worker}"} 3\n)
     assert text =~ ~s(db_queries_bucket{scope="job",name="#{worker}",le="1"} 1\n)
+  end
+
+  test "an inline testing override cleans up an insertion without a job terminal event" do
+    instance = Instances.start(ecto: [prefixes: [[:first_ecto]]])
+    conf = Oban.Config.new(repo: Repo, testing: :manual, insert_trigger: false)
+
+    Oban.Testing.with_testing_mode(:inline, fn ->
+      assert_raise RuntimeError, fn ->
+        unknown = Oban.Job.new(%{}, worker: "MissingDatabaseWorker")
+        Oban.Engine.insert_job(conf, unknown, [])
+      end
+
+      refute Process.get({Ecto, instance})
+      assert {:ok, _} = Oban.Engine.insert_job(conf, Worker.new(%{nested: true}), [])
+    end)
+
+    worker = Oban.Worker.to_string(Worker)
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_count{scope="job",name="#{worker}"} 2\n)
+    assert text =~ ~s(db_queries_sum{scope="job",name="#{worker}"} 3\n)
+    refute text =~ "MissingDatabaseWorker"
+    refute Process.get({Ecto, instance})
   end
 
   defp sample(text, metric, labels) do

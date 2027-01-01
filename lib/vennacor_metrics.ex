@@ -40,6 +40,7 @@ defmodule VennacorMetrics do
       `[except: ["/health"]]` leaves out some paths.
     * `:browser` - a list of page names enables local browser metrics for the ingestion Plug.
     * `:jobs` - `true` measures the jobs of Oban.
+    * `:ecto` - repo telemetry `:prefixes` and optional names in `:callbacks`. See `VennacorMetrics.Ecto`.
     * `:diagnostics` - enable local collection health and lost write counts.
     * `:samplers` - named lists of gauges for `sample/2`.
     * `:queue_sizes` - `[queues: [:mail]]` measures how many jobs are in these queues of Oban,
