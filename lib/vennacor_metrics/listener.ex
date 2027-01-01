@@ -7,7 +7,7 @@ defmodule VennacorMetrics.Listener do
 
   @compile {:no_warn_undefined, [Bandit, Plug.Conn, Scrape, ThousandIsland]}
 
-  @type status :: :disabled | {:ok, {:inet.ip_address(), :inet.port_number()}} | {:error, atom()}
+  @type status :: VennacorMetrics.listener_status()
 
   def start_link(config) do
     %{instance: instance, listener: options} = config.()

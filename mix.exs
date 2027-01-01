@@ -6,7 +6,7 @@ defmodule VennacorMetrics.MixProject do
   def project do
     [
       app: :vennacor_metrics,
-      version: "0.1.0-dev",
+      version: "0.1.0",
       elixir: "~> 1.17",
       description: "Records Prometheus metrics without breaking the app.",
       consolidate_protocols: Mix.env() != :test,
@@ -14,6 +14,7 @@ defmodule VennacorMetrics.MixProject do
       test_ignore_filters: [~r"^test/fixtures/"],
       deps: deps(),
       package: package(),
+      docs: [main: "readme", extras: ~w(README.md CHANGELOG.md), source_ref: "v0.1.0"],
       source_url: @source_url
     ]
   end
@@ -24,6 +25,7 @@ defmodule VennacorMetrics.MixProject do
 
   defp deps do
     [
+      {:ex_doc, "~> 0.40.5", only: :dev, runtime: false},
       {:prometheus, "~> 6.1"},
       {:redix, "~> 1.10"},
       {:telemetry, "~> 1.0"},

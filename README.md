@@ -6,13 +6,51 @@ Prometheus metrics that never break the app that records them. It builds on the
 
 ## Install
 
-It is not on Hex yet and has no version, so use the repository:
+Check [Hex](https://hex.pm/packages/vennacor_metrics/0.1.0) before using
+`{:vennacor_metrics, "~> 0.1.0"}`. Until the release is verified, pin a
+reviewed Git commit in `mix.exs` and run `mix deps.get`:
 
 ```elixir
-{:vennacor_metrics, github: "vennacor/elixir-metrics"}
+{:vennacor_metrics, github: "vennacor/elixir-metrics", ref: "7e3421a0be46a13b1f196eb8b30ac6a7cbb6f0e2"}
 ```
 
-It needs Elixir 1.17 and OTP 26, or newer.
+### Support
+
+CI runs the standard write fixtures on Elixir 1.17 with OTP 26 and Elixir
+1.20 with OTP 29. Both pairs run PostgreSQL 17 and separate Redis 6, 7, 8
+and Valkey 8 suites. The integration versions below describe the CI lock.
+
+| Feature | What the app needs |
+| --- | --- |
+| Local metrics | Elixir 1.17+ and OTP 26+. Redix is installed but no Redis server or web stack is needed. |
+| Shared counters and histograms | Redis or Valkey |
+| Scrape and browser Plugs | Plug. The private listener also needs Bandit. |
+| HTTP and installer | Phoenix 1.8 with endpoint telemetry. The installer targets single-app Bandit projects. |
+| LiveView 1.2 | Wrapped callbacks only. Report confirmed join outcomes separately. |
+| Ecto SQL 3.15 and Oban 2.24 | Same-process query events. See [Ecto database work](#ecto-database-work) for synchronous job limits. Queue snapshots need PostgreSQL. |
+| Outgoing HTTP | Req 0.7 |
+
+### Upgrade from a Git pin
+
+1. Save the working application revision, including `mix.exs`, `mix.lock`,
+   configuration and supervision tree. Scrape a known route and a custom counter.
+2. Once verified on Hex, replace the Git entry with the Hex dependency above.
+   Check existing optional dependencies for compatibility even if collection
+   is off. The constraints are Plug `~> 1.16`, Bandit `~> 1.12`, Jason `~> 1.4`
+   and Req `~> 0.7.0`. Resolve conflicts before upgrading. Run
+   `mix deps.unlock vennacor_metrics`, `mix deps.get` and a clean build.
+   Review and commit the resulting lock with the dependency change.
+3. Keep your existing definitions and `http_requests: true`. Restart and
+   compare names, labels and bucket boundaries. Local values reset at restart.
+   Shared Redis data needs no migration. Skip the installer for an existing child.
+4. Enable one option at a time. For example, change `http_requests: true` to
+   `http_requests: [response_size: true, outcomes: true]` and repeat the request.
+   The duration buckets stay the same. Recompile the library when adding Plug or Req.
+
+To roll back, redeploy the saved revision as a unit. Restore the dependency,
+lock, configuration and application code together, including any new wrappers.
+Rebuild from clean dependencies with `mix deps.get --check-locked` and
+`mix compile`, restart, and repeat both scrapes with the same inputs.
 
 ## Local metrics
 
@@ -664,8 +702,8 @@ attributed to the innermost scope in its own process. Tasks and parallel Ecto
 preloads need their own scope, or use `in_parallel: false` for the preload.
 Returns, raises, throws and exits pass through the callback wrapper unchanged.
 
-Phoenix accounts from endpoint start to the first endpoint stop or error
-rendered event. Queries after stop, including between streamed chunks, are
+Phoenix accounts from `[:phoenix, :endpoint, :start]` to the first
+`[:phoenix, :endpoint, :stop]` or `[:phoenix, :error_rendered]` in the same process. Queries after stop, including between streamed chunks, are
 outside the request. Requests without a closing event produce no observation.
 Metrics scrapes and paths excluded by `http_requests` are omitted. The request
 label uses the route template or `unmatched`. Oban counts same-process events
@@ -750,8 +788,7 @@ This is reported and never raises, whatever `mistakes` is, and later events are 
 
 ## Install in a Phoenix app
 
-Add `{:vennacor_metrics, github: "vennacor/elixir-metrics"}` to your app's
-dependencies. In a standard single-app Phoenix 1.8 project using Bandit, run:
+Follow [Install](#install) first. In a standard single-app Phoenix 1.8 project using Bandit, run:
 
 ```sh
 mix deps.get
@@ -941,7 +978,7 @@ raise, such as one in `time` when the function itself fails, fails the test at i
 
 ## Demo
 
-[`demo/`](demo/README.md) is a Django shop and an Elixir worker that add up one counter through Redis.
+[`demo/`](https://github.com/vennacor/elixir-metrics/blob/7e3421a0be46a13b1f196eb8b30ac6a7cbb6f0e2/demo/README.md) is a Django shop and an Elixir worker that add up one counter through Redis.
 
 ## License
 
@@ -949,7 +986,7 @@ MIT. See the `LICENSE` file.
 
 ## Grafana dashboard and Prometheus alerts
 
-Use the [dashboard](monitoring/dashboard.json) and [rules](monitoring/rules.yml)
+Use the [dashboard](https://github.com/vennacor/elixir-metrics/blob/7e3421a0be46a13b1f196eb8b30ac6a7cbb6f0e2/monitoring/dashboard.json) and [rules](https://github.com/vennacor/elixir-metrics/blob/7e3421a0be46a13b1f196eb8b30ac6a7cbb6f0e2/monitoring/rules.yml)
 from this repository. These query local metrics and need no Redis. They are
 separate from the Hex package. For example, start the library with the following settings.
 
@@ -1050,3 +1087,25 @@ Check the import from that directory with Docker, curl and jq.
     jq -e '.dashboard.panels | length == 12'
 )
 ```
+
+## Publishing 0.1.0
+
+1. From a clean checkout of the merged commit, confirm the version is unused
+   on Hex and the tag is free. If taken, prepare the next unused patch and
+   repeat validation. Check both CI pairs and all service jobs.
+2. With Elixir 1.20.4, OTP 29.1.2 and Hex 2.8.0 in the default dev environment,
+   run `mix deps.get --check-locked`, `mix docs --warnings-as-errors`,
+   `mix hex.publish --dry-run --yes`, `mix hex.build` and
+   `sha256sum vennacor_metrics-0.1.0.tar`. Compare with the reviewed digest.
+   Stop on any difference. The dry run does not verify publish rights.
+3. Obtain separate explicit owner approval to tag and publish publicly,
+   naming the commit, version, SHA-256 and publishing account. Merging
+   alone gives no permission. Only then run `git tag -a v0.1.0 -m '0.1.0'`,
+   `git push origin refs/tags/v0.1.0` and `mix hex.publish` from that
+   unchanged checkout. Check the owner, files and dependencies at the prompt.
+4. Check `mix hex.info vennacor_metrics 0.1.0` and the
+   [versioned docs](https://hexdocs.pm/vennacor_metrics/0.1.0/).
+   In an empty directory run `mix hex.package fetch vennacor_metrics 0.1.0`
+   and compare the tarball SHA-256 again. Install `{:vennacor_metrics, "0.1.0"}`
+   in fresh minimal and Phoenix apps, check the Hex lock entry, record and
+   scrape a counter and repeat the HTTP check before announcing availability.
