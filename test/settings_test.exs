@@ -169,8 +169,42 @@ defmodule VennacorMetrics.SettingsTest do
              labels: ["b", "c"],
              default_labels: [{"env", "a?"}, {"node", ""}],
              buckets: @default_buckets,
-             shared: false
+             shared: false,
+             max_series: nil,
+             allowed_values: %{}
            }
+  end
+
+  test "rejects invalid local limits before registration" do
+    options = [
+      metrics: [counter(:jobs, "", labels: [:queue]), counter(:remote, "", shared: true)],
+      default_labels: [env: :test],
+      shared: [namespace: "", url: "redis://localhost"]
+    ]
+
+    for limits <- [
+          nil,
+          [unknown: [max_series: 1]],
+          [remote: [max_series: 1]],
+          [jobs: []],
+          [jobs: [unknown: 1]],
+          [jobs: [max_series: nil]],
+          [jobs: [max_series: 0]],
+          [jobs: [max_series: -1]],
+          [jobs: [max_series: 1.5]],
+          [jobs: [max_series: 1, max_series: 2]],
+          [jobs: [max_series: 1], jobs: [max_series: 2]],
+          [jobs: [allowed_values: []]],
+          [jobs: [allowed_values: [env: [:test]]]],
+          [jobs: [allowed_values: [unknown: [:a]]]],
+          [jobs: [allowed_values: [queue: []]]],
+          [jobs: [allowed_values: [queue: :secret]]],
+          [jobs: [allowed_values: [queue: [{:secret}]]]],
+          [jobs: [allowed_values: [queue: [:a], queue: [:b]]]]
+        ] do
+      refute error([local_limits: limits] ++ options) =~ "secret"
+      assert VennacorMetrics.Instance.config(:settings_test) == nil
+    end
   end
 
   test "accepts any registry name that is not a pattern" do

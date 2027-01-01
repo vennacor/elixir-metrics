@@ -268,6 +268,123 @@ defmodule VennacorMetrics.LocalTest do
     end
   end
 
+  describe "local limits" do
+    @options [
+      metrics: [counter(:jobs, "", labels: [:queue, :result])],
+      default_labels: [env: :test],
+      local_limits: [jobs: [max_series: 2, allowed_values: [result: [:ok, nil]]]]
+    ]
+
+    defp race(queues) do
+      parent = self()
+
+      tasks =
+        for queue <- queues do
+          Task.async(fn ->
+            send(parent, :ready)
+            receive do: (:go -> :ok)
+
+            try do
+              VennacorMetrics.inc(:jobs, queue: queue, result: :ok)
+              {:accepted, queue}
+            rescue
+              e in ArgumentError ->
+                assert e.message == "metric [jobs]: local series limit reached"
+                {:rejected, queue}
+            end
+          end)
+        end
+
+      for _ <- tasks, do: assert_receive(:ready)
+      for task <- tasks, do: send(task.pid, :go)
+      Task.await_many(tasks)
+    end
+
+    test "admits exactly two concurrent tuples and keeps both at capacity" do
+      start(@options)
+
+      assert_raise ArgumentError, "metric [jobs]: label value is not allowed", fn ->
+        VennacorMetrics.inc(:jobs, queue: :secret, result: :secret)
+      end
+
+      results = race(~w(a b c))
+      assert [_, _] = accepted = Keyword.get_values(results, :accepted)
+      assert [rejected] = Keyword.get_values(results, :rejected)
+
+      for total <- [1, 2] do
+        expected =
+          for q <- accepted do
+            ~s(jobs{queue="#{q}",result="ok",env="test"} #{total})
+          end
+
+        assert Enum.sort(lines()) == expected
+
+        if total == 1 do
+          for q <- accepted, do: VennacorMetrics.inc(:jobs, result: "ok", queue: q)
+        end
+      end
+
+      other = Instances.start(@options)
+
+      for q <- [rejected, "d"],
+          do: VennacorMetrics.record(other, :inc, :jobs, 1, queue: q, result: nil)
+
+      assert length(lines(VennacorMetrics.render(other))) == 2
+      stop_supervised!(VennacorMetrics)
+      start(@options)
+      assert race([rejected, "d"]) == [accepted: rejected, accepted: "d"]
+    end
+
+    test "the last slot is atomic in a registry and in each fake" do
+      start(@options)
+
+      for queue <- ~w(real first second) do
+        if queue != "real", do: VennacorMetrics.Testing.fake()
+        assert race([queue, queue]) == [accepted: queue, accepted: queue]
+        if queue != "real", do: VennacorMetrics.Testing.fake()
+        assert Enum.sort(Keyword.keys(race(~w(a b)))) == [:accepted, :rejected]
+
+        if queue != "real" do
+          VennacorMetrics.Testing.assert_incremented(:jobs, by: 2, labels: [queue: queue])
+          assert length(VennacorMetrics.Fake.calls({VennacorMetrics, self()})) == 3
+          assert VennacorMetrics.Fake.stop({VennacorMetrics, self()}) == []
+        end
+      end
+
+      assert length(lines()) == 2
+      assert ~s(jobs{queue="real",result="ok",env="test"} 2) in lines()
+    end
+
+    test "reports bounded reasons and counts a whole histogram as one tuple" do
+      text = String.duplicate("x", 200)
+
+      start(
+        metrics: all_kinds(),
+        mistakes: :report,
+        local_limits: [
+          wait_seconds: [max_series: 1, allowed_values: [queue: [text, :other]]],
+          open: [max_series: 1]
+        ]
+      )
+
+      log =
+        capture_log(fn ->
+          for queue <- ["secret", text <> "1", text <> "2", :other] do
+            VennacorMetrics.observe(:wait_seconds, 1, queue: queue)
+          end
+        end)
+
+      assert log =~ "label value is not allowed"
+      assert log =~ "local series limit reached"
+      refute log =~ "secret"
+      refute log =~ "other"
+      VennacorMetrics.inc(:open)
+      assert "open 1" in lines()
+      assert ~s(wait_seconds_count{queue="#{text}"} 2) in lines()
+      assert length(lines()) == 6
+    end
+  end
+
   describe "mistakes" do
     @range "only takes numbers between -1e290 and 1e290"
     @bad_calls [
@@ -571,7 +688,7 @@ defmodule VennacorMetrics.LocalTest do
       start(metrics: [gauge(:open, "")])
       VennacorMetrics.inc(:open)
 
-      Instance.terminate(:shutdown, VennacorMetrics)
+      Instance.terminate(:shutdown, {VennacorMetrics, %{}})
 
       assert lines() == ["open 1"]
     end
@@ -601,9 +718,12 @@ defmodule VennacorMetrics.LocalTest do
 
       for {options, problem} <- [
             {[], @not_running},
+            {[local_limits: [jobs_total: [max_series: 1]]], @not_running},
             {[shared: [url: "redis://localhost:1", namespace: "", send: true]], dropped}
           ] do
-        jobs = counter(:jobs_total, "", labels: [:queue], shared: options != [])
+        jobs =
+          counter(:jobs_total, "", labels: [:queue], shared: Keyword.has_key?(options, :shared))
+
         options = [metrics: [jobs], mistakes: :raise] ++ options
         start(options)
         waiting = %Waiting{test: self()}
@@ -611,6 +731,8 @@ defmodule VennacorMetrics.LocalTest do
         assert_receive {:waiting, process}
         stop_supervised!(VennacorMetrics)
         start(options)
+
+        :ets.delete_all_objects(Report)
 
         log =
           capture_log(fn ->
@@ -671,7 +793,12 @@ defmodule VennacorMetrics.LocalTest do
     end
 
     test "keeps the app's metrics through start, stop and start again", %{registry: registry} do
-      options = [registry: registry, metrics: [counter(:jobs_total, "")], vm_metrics: true]
+      options = [
+        registry: registry,
+        metrics: [counter(:jobs_total, "")],
+        local_limits: [jobs_total: [max_series: 1]],
+        vm_metrics: true
+      ]
 
       for _ <- 1..2 do
         {:ok, supervisor} = VennacorMetrics.start_link(options)

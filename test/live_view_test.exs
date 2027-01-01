@@ -205,6 +205,29 @@ defmodule VennacorMetrics.LiveViewTest do
     )
   end
 
+  test "LiveView works alongside diagnostics, queue collectors and local limits" do
+    instance =
+      Instances.start(
+        live_view: true,
+        diagnostics: true,
+        queue_sizes: [oban: Missing.Oban, queues: [:mail]],
+        local_limits: [
+          live_view_callback_duration_seconds: [
+            max_series: 2,
+            allowed_values: [action: ["", "other"]]
+          ]
+        ]
+      )
+
+    View.handle_event("unknown", %{}, %{transport_pid: self()})
+    View.render(%{count: 0, socket: %{transport_pid: nil}})
+    scrape = VennacorMetrics.render(instance)
+    assert scrape =~ ~s(callback="handle_event",action="other",outcome="success")
+    assert scrape =~ ~s(callback="render",action="",outcome="success")
+    assert scrape =~ "metrics_dropped_writes_total"
+    refute scrape =~ "unknown"
+  end
+
   test "requires LiveView to be used first" do
     assert_raise RuntimeError, ~r/use VennacorMetrics.LiveView after/, fn ->
       Code.compile_string(

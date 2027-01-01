@@ -29,11 +29,12 @@ defmodule VennacorMetrics.MixProject do
       {:telemetry, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
       {:plug, "~> 1.16", optional: true},
-      {:jason, "~> 1.4", only: :test},
+      {:req, "~> 0.7.0", optional: true},
+      {:jason, "~> 1.4", optional: true},
       {:phoenix, "~> 1.8", only: :test},
       {:phoenix_live_view, "~> 1.0", only: :test},
       {:lazy_html, ">= 0.0.0", only: :test},
-      {:bandit, "~> 1.12", only: :test},
+      {:bandit, "~> 1.12", optional: true},
       # mix.lock keeps cowboy, cowlib and ranch at their last versions for OTP 26.
       {:plug_cowboy, "~> 2.9", only: :test},
       {:oban, "~> 2.24", only: :test},
@@ -46,7 +47,7 @@ defmodule VennacorMetrics.MixProject do
     [
       licenses: ["MIT"],
       links: %{"GitHub" => @source_url},
-      files: ~w(lib mix.exs .formatter.exs README.md CHANGELOG.md LICENSE)
+      files: ~w(lib priv/static/browser.mjs mix.exs .formatter.exs README.md CHANGELOG.md LICENSE)
     ]
   end
 end

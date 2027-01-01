@@ -118,6 +118,36 @@ defmodule VennacorMetrics.JobsTest do
     assert Instances.logged(fn -> send_event(:stop, :success) end) == []
   end
 
+  test "diagnostics require room for complete queue snapshots across all connections" do
+    options = [
+      diagnostics: true,
+      queue_sizes: [[queues: [:mail, :mail]], [oban: MyApp.Oban, queues: [:mail]]]
+    ]
+
+    for {metric, cap} <- [
+          queue_size: 5,
+          queue_oldest_pending_job_age_seconds: 1,
+          metrics_collect_failures_total: 1,
+          metrics_collect_last_success_timestamp_seconds: 1,
+          queue_backlog_sample_up: 1,
+          metrics_dropped_writes_total: 1
+        ] do
+      assert {:error, _} =
+               Settings.check([local_limits: [{metric, [max_series: cap]}]] ++ options, :bad_cap)
+    end
+  end
+
+  test "a global fake keeps missing Oban out of live diagnostics" do
+    instance =
+      Instances.start(diagnostics: true, queue_sizes: [oban: Missing.Oban, queues: [:mail]])
+
+    before = VennacorMetrics.render(instance)
+    fake(instance: instance, global: true)
+    [setting] = VennacorMetrics.Instance.config(instance).queue_sizes
+    QueueSizes.measure(instance, setting)
+    assert VennacorMetrics.render(instance) == before
+  end
+
   test "measures queue sizes everywhere but in the app's tests" do
     settings = [queues: [:mail, "mail", :sms]]
     instance = Instances.start(queue_sizes: settings)
@@ -357,6 +387,100 @@ defmodule VennacorMetrics.JobsPostgresTest do
     measure(instance)
     assert Enum.uniq(Map.values(sizes(instance))) == [0]
     assert Enum.uniq(Map.values(ages(instance))) == [0.0]
+  end
+
+  test "a rejected queue label discards only its connection's snapshot", %{repo: repo} do
+    ObanApp.start_oban(repo, name: Oban, prefix: @prefix, queues: [])
+    ObanApp.start_oban(repo, name: MyApp.Oban, prefix: @other_prefix, queues: [])
+
+    instance =
+      Instances.start(
+        diagnostics: true,
+        queue_sizes: [[queues: [:sms]], [oban: MyApp.Oban, queues: [:mail]]],
+        local_limits: [
+          queue_size: [max_series: 6],
+          queue_oldest_pending_job_age_seconds: [max_series: 2, allowed_values: [queue: [:mail]]]
+        ]
+      )
+
+    [first, second] = VennacorMetrics.Instance.config(instance).queue_sizes
+    assert :error = QueueSizes.measure(instance, first, fn -> 105 end)
+    assert :ok = QueueSizes.measure(instance, second, fn -> 120 end)
+    assert map_size(sizes(instance)) == 3
+    assert sizes(instance)[{"MyApp.Oban", "mail", "pending"}] == 0
+
+    assert lines(instance, "metrics_collect_last_success_timestamp_seconds") == [
+             ~s({gauge="queue_sizes:MyApp.Oban"} 120)
+           ]
+
+    assert ~s({connection="oban",queue="sms"} 0) in lines(instance, "queue_backlog_sample_up")
+    assert ~s({reason="invalid"} 1) in lines(instance, "metrics_dropped_writes_total")
+    assert ~s({reason="partial_write"} 3) in lines(instance, "metrics_dropped_writes_total")
+  end
+
+  test "publishes complete snapshots independently on two targets", %{repo: repo} do
+    ObanApp.start_oban(repo, name: Oban, prefix: @prefix, queues: [])
+    ObanApp.start_oban(repo, name: MyApp.Oban, prefix: @other_prefix, queues: [])
+
+    options = [
+      diagnostics: true,
+      queue_sizes: [
+        [queues: [:mail]],
+        [oban: MyApp.Oban, queues: [:mail]],
+        [oban: Missing.Oban, queues: [:mail]]
+      ]
+    ]
+
+    one = Instances.start(options)
+    two = Instances.start(options)
+
+    sample = fn instance, time ->
+      for setting <- VennacorMetrics.Instance.config(instance).queue_sizes do
+        QueueSizes.measure(instance, setting, fn -> time end)
+      end
+    end
+
+    up = "queue_backlog_sample_up"
+    last = "metrics_collect_last_success_timestamp_seconds"
+    failures = "metrics_collect_failures_total"
+    assert lines(one, up) == []
+    assert lines(one, last) == []
+    assert sizes(one) == %{}
+    for _ <- 1..3, do: ObanApp.insert(repo, @prefix, "mail", "available", 1)
+    assert sample.(one, 105) == [:ok, :ok, :error]
+    assert sizes(one)[{"oban", "mail", "pending"}] == 3
+    assert ~s({connection="Missing.Oban",queue="mail"} 0) in lines(one, up)
+    assert ~s({gauge="queue_sizes:Missing.Oban"} 1) in lines(one, failures)
+    before = ages(one)
+    ObanApp.sql(repo, ~s(ALTER TABLE "#{@prefix}".oban_jobs RENAME TO gone))
+
+    try do
+      assert sample.(one, 115) == [:error, :ok, :error]
+    after
+      ObanApp.sql(repo, ~s(ALTER TABLE "#{@prefix}".gone RENAME TO oban_jobs))
+    end
+
+    assert sizes(one)[{"oban", "mail", "pending"}] == 3
+    assert ages(one) == before
+    assert ~s({connection="oban",queue="mail"} 0) in lines(one, up)
+    assert ~s({gauge="queue_sizes:oban"} 1) in lines(one, failures)
+
+    assert Enum.sort(lines(one, last)) == [
+             ~s({gauge="queue_sizes:MyApp.Oban"} 115),
+             ~s({gauge="queue_sizes:oban"} 105)
+           ]
+
+    ObanApp.sql(repo, ~s(TRUNCATE "#{@prefix}".oban_jobs))
+    assert sample.(two, 120) == [:ok, :ok, :error]
+    assert sizes(two)[{"oban", "mail", "pending"}] == 0
+    assert ~s({gauge="queue_sizes:oban"} 120) in lines(two, last)
+    assert ~s({connection="oban",queue="mail"} 1) in lines(two, up)
+    assert sizes(one)[{"oban", "mail", "pending"}] == 3
+    assert sample.(one, 135) == [:ok, :ok, :error]
+    assert ~s({gauge="queue_sizes:oban"} 135) in lines(one, last)
+    assert ~s({connection="oban",queue="mail"} 1) in lines(one, up)
+    assert sizes(one)[{"oban", "mail", "pending"}] == 0
+    assert Enum.all?(lines(one, "metrics_dropped_writes_total"), &String.ends_with?(&1, " 0"))
   end
 
   test "measures by itself after a second", %{repo: repo} do

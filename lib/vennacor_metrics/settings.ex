@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Settings do
   @moduledoc false
 
   alias VennacorMetrics.Definition
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
   alias VennacorMetrics.LiveView
@@ -15,6 +16,7 @@ defmodule VennacorMetrics.Settings do
     :namespace,
     :default_labels,
     :metrics,
+    :local_limits,
     :default_buckets,
     :mistakes,
     :vm_metrics,
@@ -22,9 +24,13 @@ defmodule VennacorMetrics.Settings do
     :shared,
     :telemetry,
     :http_requests,
+    :browser,
     :jobs,
     :live_view,
-    :queue_sizes
+    :diagnostics,
+    :samplers,
+    :queue_sizes,
+    :listener
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
   @largest 1.7976931348623157e308
@@ -57,18 +63,133 @@ defmodule VennacorMetrics.Settings do
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
 
+    browser = Keyword.get(options, :browser, [])
+
+    ensure(
+      proper_list?(browser) and
+        Enum.all?(browser, &(is_binary(&1) and &1 =~ ~r/\A[a-zA-Z0-9_-]{1,64}\z/)),
+      "browser must be a list of page names"
+    )
+
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
 
     live_view = live_view(Keyword.get(options, :live_view, false))
 
+    subscriptions =
+      if(http_requests, do: Http.subscriptions(), else: []) ++
+        if(jobs, do: Jobs.subscriptions(), else: [])
+
+    telemetry =
+      Definitions.select(
+        telemetry,
+        subscriptions,
+        namespace(Keyword.get(options, :namespace, ""), "namespace")
+      )
+
     queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
+
+    diagnostics = Keyword.get(options, :diagnostics, false)
+    ensure(is_boolean(diagnostics), "diagnostics must be true or false")
+    samplers = Keyword.get(options, :samplers, [])
+
+    ensure(
+      Keyword.keyword?(samplers) and (diagnostics or samplers == []),
+      "samplers require diagnostics and a keyword list"
+    )
+
+    ensure(Enum.uniq_by(samplers, &elem(&1, 0)) == samplers, "duplicate sampler")
+
+    samplers =
+      Map.new(samplers, fn {key, definitions} ->
+        name = to_string(key)
+
+        ensure(
+          name != "" and Text.clean(name) == name and
+            not String.starts_with?(name, "queue_sizes:"),
+          "invalid sampler name"
+        )
+
+        ensure(proper_list?(definitions) and definitions != [], "each sampler needs gauges")
+        {key, definitions}
+      end)
+
+    queue_sizes = if diagnostics && queue_sizes, do: connections(queue_sizes), else: queue_sizes
+    queues = if queue_sizes, do: QueueSizes.definitions(), else: []
+
+    collected =
+      if diagnostics do
+        definitions =
+          Diagnostics.definitions(queue_sizes) ++ queues ++ Enum.concat(Map.values(samplers))
+
+        result = metrics(Keyword.put(options, :metrics, []), definitions, nil, [])
+        ensure(map_size(result) == length(definitions), "duplicate collected metric")
+        result
+      else
+        %{}
+      end
+
+    samplers =
+      Map.new(samplers, fn {key, definitions} ->
+        {key,
+         Map.new(definitions, fn definition ->
+           name = to_string(definition.name)
+
+           ensure(
+             match?(%{kind: :gauge, labels: []}, collected[name]),
+             "samplers need gauges without labels"
+           )
+
+           {definition.name, name}
+         end)}
+      end)
 
     built_in =
       if(http_requests, do: [Http.definition()], else: []) ++
+        if(browser != [], do: VennacorMetrics.Browser.definitions(), else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
         if(live_view, do: LiveView.definitions(), else: []) ++
-        if(queue_sizes, do: QueueSizes.definitions(), else: [])
+        if(diagnostics, do: [], else: queues)
+
+    metrics = metrics(options, built_in, shared, Definitions.convert(telemetry))
+
+    for {name, metric} <- metrics, diagnostics do
+      ensure(
+        not Map.has_key?(collected, name) and
+          not Enum.any?(Map.values(collected), &same_name?(&1, metric)),
+        "metric [#{name}] belongs to a collector"
+      )
+    end
+
+    all = Map.merge(metrics, collected)
+    if diagnostics, do: check_series(all)
+    limited = local_limits(all, Keyword.get_values(options, :local_limits))
+    {collected, metrics} = Map.split(limited, Map.keys(collected))
+
+    if diagnostics do
+      for definition <- Diagnostics.definitions(queue_sizes) do
+        ensure(
+          collected[definition.name] == all[definition.name],
+          "diagnostic metrics cannot be limited"
+        )
+      end
+
+      if queue_sizes do
+        count = Enum.sum(for setting <- queue_sizes, do: length(setting.queues))
+
+        for {name, required} <- [
+              {"queue_size", 3 * count},
+              {"queue_oldest_pending_job_age_seconds", count}
+            ] do
+          cap = collected[name].max_series
+
+          ensure(
+            is_nil(cap) or cap >= required,
+            "metric [#{name}] needs at least #{required} series for complete samples"
+          )
+        end
+      end
+    end
 
     %{
       id: make_ref(),
@@ -79,10 +200,15 @@ defmodule VennacorMetrics.Settings do
       shared: shared,
       telemetry: telemetry,
       http_requests: http_requests,
+      browser: browser,
       jobs: jobs,
       live_view: live_view,
       queue_sizes: queue_sizes,
-      metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))
+      listener: Keyword.get(options, :listener, false),
+      metrics: metrics,
+      diagnostics: diagnostics,
+      collected: collected,
+      samplers: samplers
     }
   end
 
@@ -116,6 +242,20 @@ defmodule VennacorMetrics.Settings do
     )
 
     Enum.uniq(actions)
+  end
+
+  defp connections(settings) do
+    settings =
+      Enum.map(settings, fn setting ->
+        connection = Jobs.connection(setting.oban)
+        name = "queue_sizes:" <> connection
+        ensure(Text.clean(name) == name, "invalid queue collector name")
+        ensure(Enum.all?(setting.queues, &(Text.clean(&1) == &1)), "invalid queue label")
+        Map.put(setting, :connection, connection)
+      end)
+
+    ensure(Enum.uniq_by(settings, & &1.connection) == settings, "duplicate queue connection")
+    settings
   end
 
   defp queue_sizes(nil), do: nil
@@ -174,6 +314,63 @@ defmodule VennacorMetrics.Settings do
     |> Enum.reduce(%{}, &add/2)
     |> check_series()
     |> check_shared(shared)
+  end
+
+  defp local_limits(metrics, []), do: metrics
+
+  defp local_limits(metrics, [limits]) do
+    ensure(Keyword.keyword?(limits), "local_limits must be a keyword list")
+
+    Enum.reduce(limits, metrics, fn {key, options}, metrics ->
+      metric = metrics[to_string(key)]
+      ensure(match?(%Metric{shared: false}, metric), "local_limits needs a local metric")
+      ensure(metric.max_series == nil and metric.allowed_values == %{}, "duplicate local limit")
+      ensure(Keyword.keyword?(options) and options != [], "local_limits needs options")
+      check_known(options, [:max_series, :allowed_values], "unknown local limit")
+      ensure(Keyword.keys(options) == Enum.uniq(Keyword.keys(options)), "duplicate local option")
+
+      cap = options[:max_series]
+
+      ensure(
+        not Keyword.has_key?(options, :max_series) or (is_integer(cap) and cap > 0),
+        "local max_series must be a positive integer"
+      )
+
+      allowed =
+        case Keyword.fetch(options, :allowed_values) do
+          :error -> %{}
+          {:ok, labels} -> allowed_values(metric, labels)
+        end
+
+      Map.new(metrics, fn {name, other} ->
+        if same_name?(metric, other),
+          do: {name, %{other | max_series: cap, allowed_values: allowed}},
+          else: {name, other}
+      end)
+    end)
+  end
+
+  defp local_limits(_, _), do: invalid("duplicate local_limits")
+
+  defp allowed_values(metric, labels) do
+    ensure(Keyword.keyword?(labels) and labels != [], "allowed_values needs a keyword list")
+
+    Enum.reduce(labels, %{}, fn {key, values}, allowed ->
+      index = Enum.find_index(metric.labels, &(&1 == to_string(key)))
+      ensure(index != nil, "allowed_values needs a declared label")
+      ensure(not Map.has_key?(allowed, index), "duplicate allowed_values label")
+      ensure(proper_list?(values) and values != [], "allowed_values needs a nonempty list")
+
+      texts =
+        MapSet.new(values, fn value ->
+          case Text.from(value) do
+            {:ok, text} -> text
+            :error -> invalid("allowed_values entry cannot be turned into text")
+          end
+        end)
+
+      Map.put(allowed, index, texts)
+    end)
   end
 
   defp add(metric, metrics) do
