@@ -325,6 +325,13 @@ defmodule VennacorMetrics.RequestTest do
     %{instance: instance}
   end
 
+  defp counts(text) do
+    text
+    |> String.split("\n")
+    |> Enum.filter(&String.starts_with?(&1, "http_request_duration_seconds_count{"))
+    |> Enum.sort()
+  end
+
   test "reports a missing instance and still runs the responder" do
     assert Instances.logged(fn ->
              result =
@@ -360,14 +367,11 @@ defmodule VennacorMetrics.RequestTest do
 
     text = VennacorMetrics.render(instance)
 
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/orders/:id",status="200"} 2\n)
-
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="HEAD",route="/other",status="201"} 1\n)
-
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="404"} 1\n)
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="/orders/:id",status="200"} 2),
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="404"} 1),
+             ~s(http_request_duration_seconds_count{method="HEAD",route="/other",status="201"} 1)
+           ]
 
     assert text =~ "le=\"0.3\""
     refute text =~ "le=\"0.25\""
@@ -387,9 +391,10 @@ defmodule VennacorMetrics.RequestTest do
     )
 
     send_resp(pending)
-    text = VennacorMetrics.render(instance)
-    refute text =~ "/old"
-    assert text =~ "/new"
+
+    assert counts(VennacorMetrics.render(instance)) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="/new",status="201"} 1)
+           ]
   end
 
   test "Plug.Router groups IDs under fixed templates", %{instance: instance} do
@@ -401,14 +406,11 @@ defmodule VennacorMetrics.RequestTest do
 
     text = VennacorMetrics.render(instance)
 
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/items/:id",status="200"} 2\n)
-
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/orders/:id",status="200"} 1\n)
-
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="404"} 1\n)
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="/items/:id",status="200"} 2),
+             ~s(http_request_duration_seconds_count{method="GET",route="/orders/:id",status="200"} 1),
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="404"} 1)
+           ]
 
     refute text =~ "unknown-secret"
   end
@@ -456,14 +458,10 @@ defmodule VennacorMetrics.RequestTest do
     assert Req.get!(url <> "/metrics", retry: false).status == 200
     text = VennacorMetrics.render(instance)
 
-    counts =
-      Regex.scan(~r/^http_request_duration_seconds_count\{[^}]+\} \d+$/m, text) |> List.flatten()
-
-    assert Enum.sort(counts) ==
-             Enum.sort([
-               ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="403"} 1),
-               ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="400"} 1)
-             ])
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="400"} 1),
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="403"} 1)
+           ]
   end
 
   test "Phoenix start supersedes the wrapper", %{instance: instance} do
@@ -476,8 +474,9 @@ defmodule VennacorMetrics.RequestTest do
 
     text = VennacorMetrics.render(instance)
 
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="200"} 1\n)
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="200"} 1)
+           ]
 
     refute text =~ "/outer"
   end
@@ -506,8 +505,9 @@ defmodule VennacorMetrics.RequestTest do
 
     text = VennacorMetrics.render(instance)
 
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/plain",status="202"} 1\n)
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="/plain",status="202"} 1)
+           ]
 
     refute text =~ ~s(status="201")
   end
@@ -520,8 +520,9 @@ defmodule VennacorMetrics.RequestTest do
     Request.measure(conn(:get, "/unset"), [instance: instance, route: "/unset"], & &1)
     text = VennacorMetrics.render(instance)
 
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/inner",status="200"} 1\n)
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="/inner",status="200"} 1)
+           ]
 
     refute text =~ "/outer"
     refute text =~ "/unset"
@@ -542,11 +543,10 @@ defmodule VennacorMetrics.RequestTest do
 
     text = VennacorMetrics.render(instance)
 
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/throw",status="500"} 1\n)
-
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/exit",status="500"} 1\n)
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="/exit",status="500"} 1),
+             ~s(http_request_duration_seconds_count{method="GET",route="/throw",status="500"} 1)
+           ]
   end
 
   test "records failures once without changing them", %{instance: instance} do
@@ -565,11 +565,10 @@ defmodule VennacorMetrics.RequestTest do
 
     text = VennacorMetrics.render(instance)
 
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="400"} 1\n)
-
-    assert text =~
-             ~s(http_request_duration_seconds_count{method="GET",route="/late",status="202"} 1\n)
+    assert counts(text) == [
+             ~s(http_request_duration_seconds_count{method="GET",route="/late",status="202"} 1),
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="400"} 1)
+           ]
 
     refute text =~ ~s(http_request_duration_seconds_count{method="GET",route="/late",status="500")
   end
