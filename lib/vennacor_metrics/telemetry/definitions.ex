@@ -11,6 +11,51 @@ defmodule VennacorMetrics.Telemetry.Definitions do
 
   @kinds [Metrics.Counter, Metrics.Sum, Metrics.LastValue, Metrics.Distribution]
 
+  def select(definitions, subscriptions, namespace) do
+    selected = Enum.filter(definitions, &selected?/1)
+
+    for summary <- selected do
+      metric = name(summary)
+
+      ensure(
+        summary.reporter_options[:buckets] != nil,
+        "telemetry summary [#{Text.clean(metric)}] requires explicit buckets"
+      )
+
+      duplicates =
+        Enum.count(definitions, fn
+          %module{} = other when module in @kinds or module == Metrics.Summary ->
+            (module != Metrics.Summary or selected?(other)) and
+              name(other) == metric and other.event_name == summary.event_name
+
+          _ ->
+            false
+        end)
+
+      builtin_duplicate? =
+        Enum.any?(subscriptions, fn {builtin, events} ->
+          exported = if namespace == "", do: builtin, else: namespace <> "_" <> builtin
+          exported == metric and summary.event_name in events
+        end)
+
+      ensure(
+        duplicates == 1 and not builtin_duplicate?,
+        "telemetry summary [#{Text.clean(metric)}] has duplicate subscriptions"
+      )
+    end
+
+    Enum.map(definitions, fn definition ->
+      if selected?(definition),
+        do: struct(Metrics.Distribution, Map.from_struct(definition)),
+        else: definition
+    end)
+  end
+
+  defp selected?(%Metrics.Summary{reporter_options: options}),
+    do: options[:prometheus_type] == :histogram
+
+  defp selected?(_), do: false
+
   @doc "Turns definitions into those of this library, without the summaries."
   @spec convert([term()]) :: [Definition.t()]
   def convert(definitions) do
