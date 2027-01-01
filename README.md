@@ -984,7 +984,8 @@ Keep scrapes serial and skip a second listener or Plug.
 Use separate children under a `:one_for_one` supervisor and `start_async: false`
 on Core so handlers are ready before the next event. A graceful Core restart
 resets its counters. One new request should count once and `jobs_total` should
-keep its value. A forced kill can leave Core 1.2.1 handlers attached and
+keep its value. Restarting only VennacorMetrics resets `jobs_total` and leaves
+Core counters intact. A forced kill can leave Core 1.2.1 handlers attached and
 double-count events after restart. Restart the VM in that case. To roll back,
 restore the Core-only handler before removing the new child. Core retains its
 observations while it stays running. A VM restart resets both sets of local

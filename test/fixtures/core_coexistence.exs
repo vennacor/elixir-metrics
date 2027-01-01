@@ -21,6 +21,7 @@ defmodule Scrape do
             %Telemetry.Metrics.Distribution{} -> "histogram"
             %Telemetry.Metrics.Counter{} -> "counter"
             %Telemetry.Metrics.LastValue{} -> "gauge"
+            _ -> throw(:conflict)
           end
 
         {name, type}
@@ -122,6 +123,13 @@ defmodule Adoption do
     end
 
     assert :conflict = Scrape.combine(before, before, metrics)
+
+    for unsupported <- [
+          Telemetry.Metrics.sum("jobs.bytes"),
+          Telemetry.Metrics.summary("jobs.wait")
+        ] do
+      assert :conflict = Scrape.combine(before, VennacorMetrics.render(), [unsupported | metrics])
+    end
 
     for bad <- ["# HELP jobs_total Again\n", "# TYPE jobs_total counter\n", "jobs_total 9\n"] do
       assert :conflict = Scrape.combine(before, VennacorMetrics.render() <> bad, metrics)
