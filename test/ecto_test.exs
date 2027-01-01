@@ -1,7 +1,7 @@
 defmodule VennacorMetrics.EctoTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case
 
-  alias VennacorMetrics.{Ecto, Instances, Settings}
+  alias VennacorMetrics.{Ecto, Http, Instances, Settings}
 
   @options [prefixes: [[:one], [:two], [:one]], callbacks: [:outer, :inner]]
   @ten_ms System.convert_time_unit(10, :millisecond, :native)
@@ -58,8 +58,8 @@ defmodule VennacorMetrics.EctoTest do
   end
 
   test "failed and abandoned requests leave no query counts for another endpoint" do
-    a = Instances.start(endpoint: SelectedA, ecto: @options)
-    b = Instances.start(endpoint: SelectedB, ecto: @options)
+    a = Instances.start(endpoint: SelectedA, ecto: @options, http_requests: true)
+    b = Instances.start(endpoint: SelectedB, ecto: @options, http_requests: true)
     conn_a = selected_conn(SelectedA)
     conn_b = selected_conn(SelectedB)
 
@@ -69,6 +69,9 @@ defmodule VennacorMetrics.EctoTest do
 
     selected_event(:start, conn_a)
     for _ <- 1..3, do: query(:one, %{})
+    key = {Http, a}
+    old_start = System.monotonic_time() - System.convert_time_unit(11, :second, :native)
+    Process.put(key, %{Process.get(key) | start: old_start})
     selected_event(:start, conn_b)
     query(:one, %{})
     selected_event(:stop, conn_b)
@@ -79,6 +82,20 @@ defmodule VennacorMetrics.EctoTest do
       assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1\n)
       assert text =~ ~s(db_queries_sum{scope="request",name="unmatched"} 1\n)
     end
+
+    assert VennacorMetrics.render(a) =~
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="500"} 1\n)
+
+    refute VennacorMetrics.render(a) =~
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="200"})
+
+    assert VennacorMetrics.render(b) =~
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="200"} 1\n)
+
+    assert VennacorMetrics.render(b) =~
+             ~s(http_request_duration_seconds_bucket{method="GET",route="unmatched",status="200",le="10"} 1\n)
+
+    refute VennacorMetrics.render(b) =~ ~s(status="500")
   end
 
   test "a foreign start drops unfinished request jobs and restores the enclosing callback" do

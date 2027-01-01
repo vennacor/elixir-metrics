@@ -112,11 +112,18 @@ defmodule VennacorMetrics.HttpTest do
     assert VennacorMetrics.render(selected) =~
              ~s(http_request_outcomes_total{method="GET",route="/private/:id",status_class="2xx",outcome="response"} 1\n)
 
+    unmatched =
+      ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="200"})
+
+    [_, count] =
+      Regex.run(~r/^#{Regex.escape(unmatched)} (\d+)$/m, VennacorMetrics.render(unfiltered))
+
     endpoint_event(:start, accepted)
     for event <- [:start, :stop, :error], do: endpoint_event(event, %{})
     endpoint_event(:stop, accepted)
 
     refute VennacorMetrics.render(selected) =~ ~s(route="unmatched")
+    assert VennacorMetrics.render(unfiltered) =~ "#{unmatched} #{String.to_integer(count) + 1}\n"
   end
 
   test "a late terminal after restart only finishes an unfiltered request" do
