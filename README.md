@@ -492,6 +492,33 @@ answers with status 503.
 
 `VennacorMetrics.render/0` returns the same text as a string, for example to serve it on another port.
 
+### Private scrape listener
+
+Add `{:bandit, "~> 1.12"}` and `{:plug, "~> 1.16"}` to your app's dependencies
+and recompile the library. In your supervision tree, set:
+
+```elixir
+{VennacorMetrics, listener: [ip: {127, 0, 0, 1}, port: 9568, path: "/metrics"]}
+```
+
+The listener serves this instance over HTTP without involving the Phoenix router.
+It accepts literal IP tuples for loopback, RFC 1918 and IPv6 unique-local
+addresses. It has no TLS or authentication. Bind to loopback for local-only
+access and restrict network access separately when binding to a private
+interface. Specify the interface address in a container. Wildcard and public
+addresses are rejected.
+
+The default path is `/metrics`. GET serves Prometheus text and HEAD returns an
+empty body. Neither counts as an application request. Port `0` asks the OS to
+assign a port, which `VennacorMetrics.listener_status/0` returns as
+`{:ok, {ip, port}}`. Both status and restart accept an instance name.
+
+Bind and dependency failures leave recording active and return
+`{:error, reason}` through status. After fixing a bind failure, call
+`VennacorMetrics.restart_listener/0` to retry the same address and port.
+Remove the `listener:` setting (or set it to `false`) and restart the metrics
+supervisor to close the socket and restore the default `:disabled` status.
+
 ## Mistakes
 
 A mistake is, for example, an unknown metric, a missing label, a counter that goes down, or a value
