@@ -598,7 +598,8 @@ An exception from a synchronous drain or test helper before Oban emits a
 terminal event can leave an unfinished scope. Later queries can go to
 that scope and be missing from the enclosing operation's totals. If you
 rescue such failures, wrap the helper itself in a configured callback
-scope so callback exit clears the unfinished job.
+scope so callback exit clears the unfinished job. A new endpoint start also
+clears unfinished jobs from the previous closed request.
 
 Each completed scope observes `db_queries` and, when all event times are known,
 `db_query_duration_seconds`. Transaction and failed query events count too.

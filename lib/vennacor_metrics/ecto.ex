@@ -102,7 +102,11 @@ defmodule VennacorMetrics.Ecto do
 
   @doc false
   def open_request(instance, owner) do
-    rest = Enum.reject(frames(instance, owner), &(elem(&1, 0) == :request))
+    rest =
+      Enum.reject(frames(instance, owner), fn {key, _, _} ->
+        key == :request or match?({:closed_request, _}, key)
+      end)
+
     Process.put({__MODULE__, instance}, {owner, [{:request, 0, %{}} | rest]})
   end
 
@@ -124,9 +128,11 @@ defmodule VennacorMetrics.Ecto do
       {owner, frames} ->
         case Instance.config(instance) do
           %{owner: ^owner} ->
-            case Enum.split_while(frames, &(elem(&1, 0) != key)) do
+            case Enum.split_while(frames, fn {frame_key, _, _} ->
+                   frame_key != key and frame_key != {:closed_request, key}
+                 end) do
               {before, [frame | after_frame]} ->
-                before = if key == :request, do: before, else: []
+                before = if key == :request, do: mark_request_jobs(before), else: []
 
                 case before ++ after_frame do
                   [] -> Process.delete(process_key)
@@ -147,6 +153,13 @@ defmodule VennacorMetrics.Ecto do
       nil ->
         nil
     end
+  end
+
+  defp mark_request_jobs(frames) do
+    Enum.map(frames, fn
+      {{:job, nil, _} = key, count, totals} -> {{:closed_request, key}, count, totals}
+      frame -> frame
+    end)
   end
 
   defp frames(instance, owner) do

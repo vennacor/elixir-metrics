@@ -195,6 +195,36 @@ defmodule VennacorMetrics.EctoTest do
     refute Process.get({Ecto, instance})
   end
 
+  test "request stop lets its nested job finish, and the next start clears abandoned jobs" do
+    instance = Instances.start(ecto: @options)
+    conn = %{method: "GET", status: 200, private: %{}, request_path: "/nested"}
+    start = fn -> :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn}) end
+    stop = fn -> :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn}) end
+
+    start.()
+    job_event(:start, "Live")
+    query(:one, %{})
+    stop.()
+    query(:one, %{})
+    job_event(:stop, "Live")
+
+    for _ <- 1..3 do
+      start.()
+      job_event(:start, "Abandoned")
+      query(:one, %{})
+      stop.()
+    end
+
+    start.()
+    stop.()
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_sum{scope="job",name="Live"} 2\n)
+    assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 5\n)
+    refute text =~ "Abandoned"
+    refute Process.get({Ecto, instance})
+  end
+
   test "nested jobs without insert spans preserve live parents" do
     instance = Instances.start(ecto: @options)
     job_event(:start, "Outer")
