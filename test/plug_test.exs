@@ -120,19 +120,27 @@ defmodule VennacorMetrics.PlugTest do
       List.keyfind(Supervisor.which_children(instance), VennacorMetrics.Listener, 0)
 
     {^instance, _, {:ok, server}} = :sys.get_state(owner)
+    old_socket = listener_socket(server)
+    assert {:ok, {^ip, ^old_port}} = :inet.sockname(old_socket)
+    monitor = :inet.monitor(old_socket)
+
     :ok = ThousandIsland.suspend(server)
     assert {:error, :server_unavailable} = VennacorMetrics.listener_status(instance)
-    {:ok, socket} = :gen_tcp.listen(old_port, ip: ip, reuseaddr: true)
+    assert_receive {:DOWN, ^monitor, _, ^old_socket, _}
 
-    try do
-      :ok = ThousandIsland.resume(server)
-      assert {:ok, {^ip, new_port}} = VennacorMetrics.listener_status(instance)
-      assert new_port != old_port
-      assert {200, text} = request(new_port, "GET", "/metrics")
-      assert text =~ "hits_total 1\n"
-    after
-      :gen_tcp.close(socket)
-    end
+    :ok = ThousandIsland.resume(server)
+    new_socket = listener_socket(server)
+    refute new_socket == old_socket
+    assert {:ok, {^ip, new_port}} = :inet.sockname(new_socket)
+    assert {:ok, {^ip, ^new_port}} = VennacorMetrics.listener_status(instance)
+    assert {200, text} = request(new_port, "GET", "/metrics")
+    assert text =~ "hits_total 1\n"
+  end
+
+  defp listener_socket(server) do
+    listener = ThousandIsland.Server.listener_pid(server)
+    {socket, _span} = ThousandIsland.Listener.acceptor_info(listener, 1)
+    socket
   end
 
   test "an occupied port only retries on explicit listener restart" do

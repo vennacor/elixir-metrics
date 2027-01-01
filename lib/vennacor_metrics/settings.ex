@@ -60,6 +60,7 @@ defmodule VennacorMetrics.Settings do
     ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
+    http_definitions = if http_requests, do: Http.definitions(http_requests), else: []
 
     browser = Keyword.get(options, :browser, [])
 
@@ -73,7 +74,7 @@ defmodule VennacorMetrics.Settings do
     ensure(is_boolean(jobs), "jobs must be true or false")
 
     subscriptions =
-      if(http_requests, do: Http.subscriptions(), else: []) ++
+      Http.subscriptions(http_definitions) ++
         if(jobs, do: Jobs.subscriptions(), else: [])
 
     telemetry =
@@ -141,7 +142,7 @@ defmodule VennacorMetrics.Settings do
       end)
 
     built_in =
-      if(http_requests, do: [Http.definition()], else: []) ++
+      http_definitions ++
         if(browser != [], do: VennacorMetrics.Browser.definitions(), else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
         if(diagnostics, do: [], else: queues)
@@ -207,19 +208,38 @@ defmodule VennacorMetrics.Settings do
   end
 
   defp http_requests(false), do: nil
-  defp http_requests(true), do: []
+  defp http_requests(true), do: http_requests(except: [])
 
-  defp http_requests(except: paths) do
+  defp http_requests(options) do
+    ensure(
+      Keyword.keyword?(options) and options != [],
+      "http_requests must be true, false or a nonempty keyword list"
+    )
+
+    check_known(
+      options,
+      [:except, :outcomes, :response_size, :buckets],
+      "http_requests: unknown option"
+    )
+
+    ensure(length(options) == map_size(Map.new(options)), "http_requests: duplicate option")
+
+    for flag <- [:outcomes, :response_size] do
+      ensure(
+        is_boolean(Keyword.get(options, flag, false)),
+        "http_requests: #{flag} must be true or false"
+      )
+    end
+
+    paths = Keyword.get(options, :except, [])
+
     ensure(
       proper_list?(paths) and Enum.all?(paths, &match?("/" <> _, &1)),
       "http_requests: except must be a list of paths that start with a slash"
     )
 
-    paths
+    Map.new(options) |> Map.put(:except, paths)
   end
-
-  defp http_requests(_other),
-    do: invalid("http_requests must be true, false or [except: [path]]")
 
   defp connections(settings) do
     settings =

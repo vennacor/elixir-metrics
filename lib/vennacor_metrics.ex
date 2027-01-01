@@ -37,7 +37,8 @@ defmodule VennacorMetrics do
       `:send`. The README explains them.
     * `:telemetry` - a list of `Telemetry.Metrics` definitions to record. The README explains them.
     * `:http_requests` - `true` measures the requests of a Phoenix app, and
-      `[except: ["/health"]]` leaves out some paths.
+      `[except: ["/health"]]` leaves out some paths. The list also accepts `:buckets` for
+      duration in seconds, `response_size: true` for body bytes and `outcomes: true` for counts.
     * `:browser` - a list of page names enables local browser metrics for the ingestion Plug.
     * `:jobs` - `true` measures the jobs of Oban.
     * `:diagnostics` - enable local collection health and lost write counts.
