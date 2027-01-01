@@ -300,8 +300,14 @@ Enable local callback metrics and name the events whose actions may be exported:
 
 Add `use VennacorMetrics.LiveView` after `use Phoenix.LiveView` in each view to
 measure its defined `mount`, `handle_params`, `handle_event` and `render`
-callbacks. Unknown event names become `other`; parameters and socket IDs are
-not labels. If `local_limits` restricts the `action` label, include `""` for
+callbacks. The local metrics are:
+
+| Metric | Labels |
+| --- | --- |
+| `live_view_callback_duration_seconds` | `view`, `phase`, `callback`, `action`, `outcome` |
+| `live_view_join_attempts_total` | `view`, `kind`, `outcome` |
+
+Unknown event names become `other`; parameters and socket IDs are not labels. If `local_limits` restricts the `action` label, include `""` for
 callbacks other than events. Disable the setting or remove the `use` to stop recording. Restart
 the instance to remove its handlers.
 
