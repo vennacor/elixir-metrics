@@ -1,0 +1,56 @@
+groups:
+  - name: elixir
+    interval: 15s
+    rules:
+      - record: elixir:http_requests:rate2m
+        expr: |
+          sum by (app, environment) (
+            rate({__name__=~".+_http_request_duration_seconds_count", app!="", environment!=""}[2m])
+          )
+      - record: elixir:http_5xx:ratio2m
+        expr: |
+          (sum by (app, environment) (
+            rate({__name__=~".+_http_request_duration_seconds_count", app!="", environment!="", status=~"5.."}[2m])
+          ) or 0 * elixir:http_requests:rate2m)
+          / (elixir:http_requests:rate2m > 0)
+      - record: elixir:queue_snapshot_seconds
+        expr: |
+          topk by (app, environment, connection) (
+            1, label_replace(
+              {__name__=~".+_metrics_collect_last_success_timestamp_seconds", app!="", environment!="", gauge=~"queue_sizes:.+"} > time() - 60,
+              "connection", "$1", "gauge", "queue_sizes:(.+)"
+            )
+          )
+      - record: elixir:pending_jobs
+        expr: |
+          max by (app, environment, connection, queue) (
+            {__name__=~".+_queue_size", state="pending"}
+            and on (app, environment, job, instance, connection) elixir:queue_snapshot_seconds
+          )
+      - record: elixir:pending_age_seconds
+        expr: |
+          max by (app, environment, connection, queue) (
+            {__name__=~".+_queue_oldest_pending_job_age_seconds"}
+            and on (app, environment, job, instance, connection) elixir:queue_snapshot_seconds
+          )
+      - alert: ElixirHighErrorRatio
+        expr: elixir:http_5xx:ratio2m > 0.05 and elixir:http_requests:rate2m >= 1
+        for: 2m
+        annotations:
+          summary: Inspect failing routes and recent releases. Over 5% of responses are 5xx.
+      - alert: ElixirQueueWait
+        expr: elixir:pending_age_seconds > 300
+        for: 2m
+        annotations:
+          summary: Check paused queues and worker capacity. A job has waited over five minutes.
+      - alert: ElixirCollectorMissing
+        expr: |
+          (elixir_collector_enabled == 1)
+          unless on (app, environment, gauge)
+          (
+            ({__name__=~".+_metrics_collect_last_success_timestamp_seconds"} > time() - 60)
+            or label_replace(erlang_vm_processes, "gauge", "vm", "instance", ".*")
+          )
+        for: 2m
+        annotations:
+          summary: Check scrape health, collector configuration and collection failures.

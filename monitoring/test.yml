@@ -1,0 +1,161 @@
+fuzzy_compare: true
+rule_files: [rules.yml]
+evaluation_interval: 15s
+tests:
+  - name: two pods and overlapping deployments
+    interval: 15s
+    input_series:
+      - series: 'shop_http_request_duration_seconds_count{app="shop",environment="test",instance="a",status="200"}'
+        values: &one '0 1+0x6'
+      - series: 'shop_http_request_duration_seconds_sum{app="shop",environment="test",instance="a"}'
+        values: *one
+      - series: 'shop_http_request_duration_seconds_bucket{app="shop",environment="test",instance="a",le="0.1"}'
+        values: '0+0x7'
+      - series: 'shop_http_request_duration_seconds_bucket{app="shop",environment="test",instance="a",le="1"}'
+        values: *one
+      - series: 'shop_http_request_duration_seconds_bucket{app="shop",environment="test",instance="a",le="+Inf"}'
+        values: *one
+      - series: 'shop_http_request_duration_seconds_count{app="shop",environment="test",instance="b",status="200"}'
+        values: &nine '0 9+0x6'
+      - series: 'shop_http_request_duration_seconds_sum{app="shop",environment="test",instance="b"}'
+        values: '0 0.9+0x6'
+      - series: 'shop_http_request_duration_seconds_bucket{app="shop",environment="test",instance="b",le="0.1"}'
+        values: *nine
+      - series: 'shop_http_request_duration_seconds_bucket{app="shop",environment="test",instance="b",le="1"}'
+        values: *nine
+      - series: 'shop_http_request_duration_seconds_bucket{app="shop",environment="test",instance="b",le="+Inf"}'
+        values: *nine
+      - series: 'shop_live_view_callback_duration_seconds_count{app="shop",environment="test",callback="mount"}'
+        values: &rate '0+15x7'
+      - series: 'shop_db_queries_sum{app="shop",environment="test",scope="callback"}'
+        values: '0+30x7'
+      - series: 'shop_http_client_request_duration_seconds_count{app="shop",environment="test",status="200"}'
+        values: *rate
+      - series: 'shop_http_client_connection_failures_total{app="shop",environment="test"}'
+        values: *rate
+      - series: 'shop_metrics_collect_last_success_timestamp_seconds{app="shop",environment="test",job="web",instance="a",gauge="queue_sizes:oban"}'
+        values: '0+15x6 90'
+      - series: 'shop_queue_size{app="shop",environment="test",job="web",instance="a",connection="oban",queue="mail",state="pending"}'
+        values: '3+0x12'
+      - series: 'shop_queue_oldest_pending_job_age_seconds{app="shop",environment="test",job="web",instance="a",connection="oban",queue="mail"}'
+        values: '400+0x12'
+      - series: 'shop_queue_backlog_sample_up{app="shop",environment="test",job="web",instance="a",connection="oban",queue="mail"}'
+        values: '1+0x12'
+      - series: 'erlang_vm_processes{app="shop",environment="test",job="worker",instance="b"}'
+        values: '100+0x7'
+      - series: 'shop_metrics_collect_last_success_timestamp_seconds{app="shop",environment="test",job="worker",instance="b",gauge="queue_sizes:oban"}'
+        values: '0+15x7'
+      - series: 'shop_queue_size{app="shop",environment="test",job="worker",instance="b",connection="oban",queue="mail",state="pending"}'
+        values: '0+0x12'
+      - series: 'shop_queue_oldest_pending_job_age_seconds{app="shop",environment="test",job="worker",instance="b",connection="oban",queue="mail"}'
+        values: '0+0x12'
+      - series: 'erlang_vm_processes{app="shop",environment="dev",job="worker",instance="b"}'
+        values: '101+0x7'
+      - series: 'shop_metrics_collect_last_success_timestamp_seconds{app="shop",environment="dev",job="worker",instance="b",gauge="queue_sizes:oban"}'
+        values: '0+15x7'
+      - series: 'shop_queue_size{app="shop",environment="dev",job="worker",instance="b",connection="oban",queue="mail",state="pending"}'
+        values: '1+0x12'
+      - series: 'shop_queue_oldest_pending_job_age_seconds{app="shop",environment="dev",job="worker",instance="b",connection="oban",queue="mail"}'
+        values: '10+0x12'
+      - series: 'erlang_vm_processes{app="blog",environment="test",job="worker",instance="b"}'
+        values: '102+0x7'
+      - series: 'blog_metrics_collect_last_success_timestamp_seconds{app="blog",environment="test",job="worker",instance="b",gauge="queue_sizes:oban"}'
+        values: '0+15x7'
+      - series: 'blog_queue_size{app="blog",environment="test",job="worker",instance="b",connection="oban",queue="mail",state="pending"}'
+        values: '2+0x12'
+      - series: 'blog_queue_oldest_pending_job_age_seconds{app="blog",environment="test",job="worker",instance="b",connection="oban",queue="mail"}'
+        values: '20+0x12'
+      - series: 'erlang_vm_processes{app="blog",environment="dev",job="worker",instance="b"}'
+        values: '103+0x7'
+      - series: 'blog_metrics_collect_last_success_timestamp_seconds{app="blog",environment="dev",job="worker",instance="b",gauge="queue_sizes:oban"}'
+        values: '0+15x7'
+      - series: 'blog_queue_size{app="blog",environment="dev",job="worker",instance="b",connection="oban",queue="mail",state="pending"}'
+        values: '3+0x12'
+      - series: 'blog_queue_oldest_pending_job_age_seconds{app="blog",environment="dev",job="worker",instance="b",connection="oban",queue="mail"}'
+        values: '30+0x12'
+    promql_expr_test:
+      - expr: 'elixir:pending_age_seconds{app="shop",environment="test"}'
+        eval_time: 165s
+        exp_samples: []
+      - expr: 'elixir:http_5xx:ratio2m'
+        eval_time: 4m
+        exp_samples: []
+  - name: sustained alerts, stale and absent collectors, recovery and disabled inventory
+    interval: 15s
+    input_series:
+      - series: 'shop_http_request_duration_seconds_count{app="shop",environment="test",status="500",instance="a"}'
+        values: '0+30x12 360+0x10'
+      - series: 'shop_http_request_duration_seconds_count{app="shop",environment="test",status="200",instance="b"}'
+        values: '0+15x4 0+15x7 105+0x10'
+      - series: 'shop_metrics_collect_last_success_timestamp_seconds{app="shop",environment="test",gauge="queue_sizes:oban",instance="a"}'
+        values: '0+15x12 180+0x10'
+      - series: 'shop_queue_oldest_pending_job_age_seconds{app="shop",environment="test",connection="oban",queue="mail",instance="a"}'
+        values: '301+0x22'
+      - series: 'elixir_collector_enabled{app="shop",environment="test",gauge="reports"}'
+        values: '1+0x22'
+      - series: 'elixir_collector_enabled{app="shop",environment="test",gauge="disabled"}'
+        values: '0+0x22'
+      - series: 'elixir_collector_enabled{app="blog",environment="dev",gauge="vm"}'
+        values: '1+0x22'
+      - series: 'erlang_vm_processes{app="blog",environment="dev"}'
+        values: '_x13 100+0x9'
+      - series: 'shop_metrics_collect_last_success_timestamp_seconds{app="shop",environment="test",gauge="reports"}'
+        values: '0+0x12 195+15x9'
+    promql_expr_test:
+      - expr: elixir:http_requests:rate2m
+        eval_time: 2m
+        exp_samples:
+          - labels: 'elixir:http_requests:rate2m{app="shop",environment="test"}'
+            value: 2.857142857142857
+      - expr: elixir:http_5xx:ratio2m
+        eval_time: 5m
+        exp_samples: []
+    alert_rule_test:
+      - alertname: ElixirCollectorMissing
+        eval_time: 105s
+        exp_alerts: []
+      - alertname: ElixirCollectorMissing
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {app: shop, environment: test, gauge: reports}
+            exp_annotations: &missing
+              summary: Check scrape health, collector configuration and collection failures.
+          - exp_labels: {app: blog, environment: dev, gauge: vm}
+            exp_annotations: *missing
+      - alertname: ElixirHighErrorRatio
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {app: shop, environment: test}
+            exp_annotations:
+              summary: Inspect failing routes and recent releases. Over 5% of responses are 5xx.
+      - alertname: ElixirQueueWait
+        eval_time: 3m
+        exp_alerts:
+          - exp_labels: {app: shop, environment: test, connection: oban, queue: mail}
+            exp_annotations:
+              summary: Check paused queues and worker capacity. A job has waited over five minutes.
+      - {alertname: ElixirCollectorMissing, eval_time: 5m, exp_alerts: []}
+      - {alertname: ElixirHighErrorRatio, eval_time: 5m, exp_alerts: []}
+      - {alertname: ElixirQueueWait, eval_time: 5m, exp_alerts: []}
+  - name: scrape between evaluations changes both queue panels together
+    interval: 5s
+    input_series:
+      - series: 'shop_metrics_collect_last_success_timestamp_seconds{app="shop",environment="test",instance="a",gauge="queue_sizes:oban"}'
+        values: '0+5x4'
+      - series: 'shop_queue_size{app="shop",environment="test",instance="a",connection="oban",queue="mail",state="pending"}'
+        values: '3+0x3 0'
+      - series: 'shop_queue_oldest_pending_job_age_seconds{app="shop",environment="test",instance="a",connection="oban",queue="mail"}'
+        values: '45+5x3 0'
+    promql_expr_test:
+      - expr: sum(elixir:pending_jobs)
+        eval_time: 20s
+        exp_samples: [{labels: '{}', value: 3}]
+      - expr: sum(elixir:pending_age_seconds)
+        eval_time: 20s
+        exp_samples: [{labels: '{}', value: 60}]
+      - expr: sum(elixir:pending_jobs)
+        eval_time: 30s
+        exp_samples: [{labels: '{}', value: 0}]
+      - expr: sum(elixir:pending_age_seconds)
+        eval_time: 30s
+        exp_samples: [{labels: '{}', value: 0}]

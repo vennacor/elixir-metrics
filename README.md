@@ -880,3 +880,107 @@ raise, such as one in `time` when the function itself fails, fails the test at i
 ## License
 
 MIT. See the `LICENSE` file.
+
+## Grafana dashboard and Prometheus alerts
+
+Use the [dashboard](monitoring/dashboard.json) and [rules](monitoring/rules.yml)
+from this repository. These query local metrics and need no Redis. They are
+separate from the Hex package. For example, start the library with the following settings.
+
+```elixir
+{VennacorMetrics, namespace: "shop", http_requests: true, vm_metrics: true,
+ diagnostics: true, queue_sizes: [queues: [:mail]]}
+```
+
+Enable LiveView, Ecto and Req as described above for their panels. Scrape each
+pod once. Give each target an **app** matching its nonempty metric namespace
+and an **environment**, including targets exporting VM metrics. For example,
+add these entries to Prometheus and copy the rules beside its configuration.
+
+```yaml
+rule_files: [rules.yml]
+scrape_configs:
+  - job_name: web
+    scrape_interval: 15s
+    static_configs:
+      - targets: ["web-a:4000", "web-b:4000"]
+        labels: {app: shop, environment: test}
+```
+
+Use one namespace per target, one deployment per app/environment pair and
+one database per Oban connection name in that deployment. Use the same
+queue list and histogram buckets across replicas. Rules match metric suffixes,
+so reserve these suffixes on labeled targets. Keep Prometheus's default
+`honor_labels: false` so conflicting exporter labels become `exported_app`
+or `exported_environment`. Keep the default unique job and instance labels.
+
+For absence alerts, add a rule like this to the group's rules for **each**
+enabled scheduled collector or VM, independently of the targets being up.
+
+```yaml
+- record: elixir_collector_enabled
+  expr: vector(1)
+  labels: {app: shop, environment: test, gauge: "queue_sizes:oban"}
+```
+
+Use the exact diagnostic gauge name for a scheduled sampler. Reserve `vm`
+for VM process metrics. Omit disabled integrations. Reload Prometheus, import
+the JSON in Grafana and select a Prometheus source, namespace and environment.
+Use the recording rules and dashboard together. Missing series leave gaps.
+The mean divides total duration rate by total request rate. The p95 combines
+buckets by upper bound. The database panel counts queries across instrumented
+scopes, which can overlap.
+
+Tune these examples in the rules file. Each condition must hold for two minutes.
+
+- **ElixirHighErrorRatio** fires above 5% HTTP 5xx at one request/s or more
+  over two minutes. Inspect route and status labels and recent releases.
+  This measures response status, excluding failures without a recorded status.
+- **ElixirQueueWait** fires above 300 seconds for the oldest pending job.
+  Check paused queues and worker capacity. Depth and age use one newest
+  complete snapshot per connection across jobs, including empty snapshots.
+  Both update together at each 15-second rule evaluation.
+  Either target can win a tie. Keep clocks synchronized. At 60 seconds old
+  a snapshot expires, even if the last scrape still reports success.
+- **ElixirCollectorMissing** fires when no replica has a success newer than
+  60 seconds or an inventoried VM series disappears from Prometheus. Check
+  target health, diagnostics and collection failures. Allow for scrape and
+  evaluation delays and Prometheus lookback on vanished series. Adjust both
+  freshness comparisons for slower schedules. One working replica masks a
+  failed peer. Event-driven metrics may be absent until traffic arrives.
+
+To roll back, remove the dashboard, rule file entry and inventory rules,
+reload Prometheus and undo any scrape labels and library options added for it.
+
+### Verify the bundle
+
+Run these checks from the repository root with promtool 3.5.0, Python 3 and PyYAML.
+
+```sh
+cd monitoring
+promtool check rules rules.yml
+promtool test rules test.yml
+python3 panels.py > panels.generated.yml
+promtool test rules panels.generated.yml
+rm panels.generated.yml
+```
+
+The second suite evaluates the JSON queries with the same fixture. At 105s
+the two pods have one request taking 1s and nine taking 0.1s, giving a mean
+of 0.19s. The newer empty queue wins. At 165s its depth and age are unknown.
+
+Check the import from that directory with Docker, curl and jq.
+
+```sh
+(
+  set -eu
+  id=$(docker run -d --rm -p 127.0.0.1::3000 grafana/grafana:12.2.1)
+  trap 'docker rm -fv "$id" >/dev/null' EXIT
+  url=http://$(docker port "$id" 3000)/api
+  curl -fsS --retry 20 --retry-all-errors --retry-delay 1 "$url/health"
+  jq '{dashboard: .}' dashboard.json | curl -fsS -u admin:admin \
+    -H 'Content-Type: application/json' -d @- "$url/dashboards/db"
+  curl -fsS -u admin:admin "$url/dashboards/uid/elixir-metrics" |
+    jq -e '.dashboard.panels | length == 12'
+)
+```
