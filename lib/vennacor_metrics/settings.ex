@@ -4,6 +4,7 @@ defmodule VennacorMetrics.Settings do
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
+  alias VennacorMetrics.LiveView
   alias VennacorMetrics.Metric
   alias VennacorMetrics.QueueSizes
   alias VennacorMetrics.Shared
@@ -22,6 +23,7 @@ defmodule VennacorMetrics.Settings do
     :telemetry,
     :http_requests,
     :jobs,
+    :live_view,
     :queue_sizes
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
@@ -58,11 +60,14 @@ defmodule VennacorMetrics.Settings do
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
 
+    live_view = live_view(Keyword.get(options, :live_view, false))
+
     queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
 
     built_in =
       if(http_requests, do: [Http.definition()], else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
+        if(live_view, do: LiveView.definitions(), else: []) ++
         if(queue_sizes, do: QueueSizes.definitions(), else: [])
 
     %{
@@ -75,6 +80,7 @@ defmodule VennacorMetrics.Settings do
       telemetry: telemetry,
       http_requests: http_requests,
       jobs: jobs,
+      live_view: live_view,
       queue_sizes: queue_sizes,
       metrics: metrics(options, built_in, shared, Definitions.convert(telemetry))
     }
@@ -94,6 +100,23 @@ defmodule VennacorMetrics.Settings do
 
   defp http_requests(_other),
     do: invalid("http_requests must be true, false or [except: [path]]")
+
+  defp live_view(false), do: nil
+  defp live_view(true), do: []
+
+  defp live_view(options) do
+    ensure(Keyword.keyword?(options), "live_view must be true, false or [actions: [name]]")
+    check_known(options, [:actions], "live_view: unknown option")
+    actions = Keyword.get(options, :actions, [])
+
+    ensure(
+      proper_list?(actions) and
+        Enum.all?(actions, &(is_binary(&1) and &1 != "" and String.valid?(&1))),
+      "live_view: actions must be a list of nonempty strings"
+    )
+
+    Enum.uniq(actions)
+  end
 
   defp queue_sizes(nil), do: nil
 
