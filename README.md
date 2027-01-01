@@ -594,6 +594,9 @@ Metrics scrapes and paths excluded by `http_requests` are omitted. The request
 label uses the route template or `unmatched`. Oban counts same-process events
 between job start and stop or exception, including its own repo events in that
 window. Attempts which terminate in another process have no aggregate.
+An exception from a synchronous drain or test helper before Oban emits a
+terminal event can leave an unfinished scope. To recover when rescuing
+such failures, wrap the helper itself in a configured callback scope.
 
 Each completed scope observes `db_queries` and, when all event times are known,
 `db_query_duration_seconds`. Transaction and failed query events count too.

@@ -101,14 +101,6 @@ defmodule VennacorMetrics.Ecto do
   end
 
   @doc false
-  def open_job(instance, owner, {:job, nil, _} = key) do
-    discard_job(instance, owner, nil)
-    open(instance, owner, key, false)
-  end
-
-  def open_job(instance, owner, key), do: open(instance, owner, key, false)
-
-  @doc false
   def discard_job(instance, owner, span) do
     remaining =
       Enum.reject(frames(instance, owner), fn {key, _, _} -> match?({:job, ^span, _}, key) end)
@@ -128,6 +120,8 @@ defmodule VennacorMetrics.Ecto do
           %{owner: ^owner} ->
             case Enum.split_while(frames, &(elem(&1, 0) != key)) do
               {before, [frame | after_frame]} ->
+                before = if key == :request, do: before, else: []
+
                 case before ++ after_frame do
                   [] -> Process.delete(process_key)
                   rest -> Process.put(process_key, {owner, rest})

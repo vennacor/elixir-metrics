@@ -87,7 +87,7 @@ defmodule VennacorMetrics.Jobs do
   end
 
   defp handle(:start, _, metadata, config) do
-    Ecto.open_job(config.instance, config.owner, job_key(metadata, config))
+    Ecto.open(config.instance, config.owner, job_key(metadata, config), false)
   end
 
   defp handle(event, measurements, %{conf: conf, job: job} = metadata, config) do

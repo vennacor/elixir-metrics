@@ -157,6 +157,44 @@ defmodule VennacorMetrics.EctoTest do
     assert text =~ ~s(db_queries_sum{scope="request",name="/second"} 3\n)
   end
 
+  test "nested jobs without insert spans preserve live parents" do
+    instance = Instances.start(ecto: @options)
+    job_event(:start, "Outer")
+    query(:one, %{})
+    job_event(:start, "Inner")
+    query(:one, %{})
+    job_event(:stop, "Inner")
+    query(:one, %{})
+    job_event(:stop, "Outer")
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_sum{scope="job",name="Outer"} 2\n)
+    assert text =~ ~s(db_queries_sum{scope="job",name="Inner"} 1\n)
+    refute Process.get({Ecto, instance})
+  end
+
+  test "a synchronous callback closes any unfinished job it started" do
+    instance = Instances.start(ecto: @options)
+
+    operation(instance, :outer, fn ->
+      query(:one, %{})
+      operation(instance, :inner, fn -> job_event(:start, "Unfinished") end)
+      query(:one, %{})
+    end)
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_sum{scope="callback",name="outer"} 2\n)
+    refute text =~ "Unfinished"
+    refute Process.get({Ecto, instance})
+  end
+
+  defp job_event(event, worker) do
+    :telemetry.execute([:oban, :job, event], %{}, %{
+      conf: %{name: Oban},
+      job: %{worker: worker, attempt: 1}
+    })
+  end
+
   defp operation(instance, name, function),
     do: Ecto.with_operation(name, function, instance: instance)
 
