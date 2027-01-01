@@ -255,8 +255,8 @@ other paths, give them in full:
 {VennacorMetrics, namespace: "mailer", http_requests: [except: ["/health"]]}
 ```
 
-The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
-websocket is not, and neither are channels.
+The first page load of a LiveView is an HTTP request and is measured. The `http_requests` group
+does not measure websocket work or channels; see Phoenix LiveView below for callback metrics.
 
 ## Phoenix LiveView
 

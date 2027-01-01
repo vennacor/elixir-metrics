@@ -18,6 +18,14 @@ defmodule VennacorMetrics.LiveViewApp do
       {:noreply, assign(socket, :count, socket.assigns.count + 1)}
     end
 
+    def handle_event("outer", params, socket) do
+      try do
+        handle_event("fail", params, socket)
+      rescue
+        RuntimeError -> {:noreply, socket}
+      end
+    end
+
     def handle_event("fail", _params, _socket), do: raise("failure")
     def handle_event(_, _params, socket), do: {:noreply, socket}
 

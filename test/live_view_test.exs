@@ -143,6 +143,59 @@ defmodule VennacorMetrics.LiveViewTest do
     )
   end
 
+  test "nested callbacks each record their own outcome without publishing the action", %{
+    instance: instance
+  } do
+    id = {__MODULE__, make_ref()}
+
+    :telemetry.attach(
+      id,
+      [:vennacor_metrics, :live_view, :callback],
+      fn _, _, metadata, pid -> send(pid, {:metric_event, metadata}) end,
+      self()
+    )
+
+    on_exit(fn -> :telemetry.detach(id) end)
+    assert {:noreply, _} = View.handle_event("outer", %{}, %{transport_pid: self()})
+    assert_receive {:metric_event, inner}
+    assert_receive {:metric_event, outer}
+    refute Map.has_key?(inner, :action)
+    refute Map.has_key?(outer, :action)
+    assert Process.get({LiveView, inner.action_ref}) == nil
+    assert Process.get({LiveView, outer.action_ref}) == nil
+
+    assert_observed(:live_view_callback_duration_seconds,
+      times: 1,
+      labels: [callback: "handle_event", action: "other", outcome: "failure"],
+      instance: instance
+    )
+
+    assert_observed(:live_view_callback_duration_seconds,
+      times: 1,
+      labels: [callback: "handle_event", action: "other", outcome: "success"],
+      instance: instance
+    )
+  end
+
+  test "each instance applies its own action allowlist", %{instance: instance} do
+    second = Instances.start(live_view: [actions: []])
+    fake(instance: second)
+    {:ok, view, _} = live(build_conn(), "/")
+    render_hook(view, "add", %{})
+
+    assert_observed(:live_view_callback_duration_seconds,
+      times: 1,
+      labels: [callback: "handle_event", action: "add"],
+      instance: instance
+    )
+
+    assert_observed(:live_view_callback_duration_seconds,
+      times: 1,
+      labels: [callback: "handle_event", action: "other"],
+      instance: second
+    )
+  end
+
   test "requires LiveView to be used first" do
     assert_raise RuntimeError, ~r/use VennacorMetrics.LiveView after/, fn ->
       Code.compile_string(

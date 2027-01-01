@@ -2,6 +2,8 @@
 
 ## Unreleased
 
+- Add opt-in LiveView callback metrics and explicit join attempt recording.
+
 - Local counters, gauges and histograms.
 - Default labels, default buckets, and `time` for timing a function.
 - `VennacorMetrics.Plug` serves the metrics, and `render/0` returns the Prometheus text.

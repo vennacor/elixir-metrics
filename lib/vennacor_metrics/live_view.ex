@@ -75,7 +75,11 @@ defmodule VennacorMetrics.LiveView do
         @callback_event, %{duration: duration}, metadata ->
           action =
             if metadata.callback == :handle_event,
-              do: if(metadata.action in actions, do: metadata.action, else: "other"),
+              do:
+                if(Process.get({__MODULE__, metadata.action_ref}) in actions,
+                  do: Process.get({__MODULE__, metadata.action_ref}),
+                  else: "other"
+                ),
               else: ""
 
           labels = [
@@ -123,31 +127,32 @@ defmodule VennacorMetrics.LiveView do
     phase =
       if is_map(socket) and Map.get(socket, :transport_pid), do: :connected, else: :disconnected
 
-    key = {__MODULE__, view, callback}
-    nested = Process.get(key, false)
-    Process.put(key, true)
-
     try do
       result = function.()
-      if not nested, do: emit(start, view, callback, action, phase, :success)
+      emit(start, view, callback, action, phase, :success)
       result
     catch
       kind, reason ->
         stacktrace = __STACKTRACE__
-        if not nested, do: emit(start, view, callback, action, phase, :failure)
+        emit(start, view, callback, action, phase, :failure)
         :erlang.raise(kind, reason, stacktrace)
-    after
-      if not nested, do: Process.delete(key)
     end
   end
 
   defp emit(start, view, callback, action, phase, outcome) do
-    :telemetry.execute(@callback_event, %{duration: System.monotonic_time() - start}, %{
-      view: view,
-      callback: callback,
-      action: action,
-      phase: phase,
-      outcome: outcome
-    })
+    ref = make_ref()
+    Process.put({__MODULE__, ref}, action)
+
+    try do
+      :telemetry.execute(@callback_event, %{duration: System.monotonic_time() - start}, %{
+        view: view,
+        callback: callback,
+        action_ref: ref,
+        phase: phase,
+        outcome: outcome
+      })
+    after
+      Process.delete({__MODULE__, ref})
+    end
   end
 end
