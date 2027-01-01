@@ -386,17 +386,21 @@ defmodule VennacorMetrics.EctoIntegrationTest do
         assert text =~ ~s(db_queries_count{scope="request",name="#{route}"} #{count}\n)
         assert text =~ ~s(db_queries_sum{scope="request",name="#{route}"} #{count}\n)
 
-        if http_options && path == "/database" do
-          labels = ~s(method="GET",route="/database",status="200")
-          assert text =~ ~s(http_request_duration_seconds_count{#{labels}} 1\n)
-          assert text =~ ~s(http_response_size_bytes_sum{#{labels}} 2\n)
-
-          assert text =~
-                   ~s(http_request_outcomes_total{method="GET",route="/database",status_class="2xx",outcome="response"} 1\n)
-        end
+        assert_http_metrics(http_options, path, text)
       end
     end
   end
+
+  defp assert_http_metrics([response_size: true, outcomes: true], "/database", text) do
+    labels = ~s(method="GET",route="/database",status="200")
+    assert text =~ ~s(http_request_duration_seconds_count{#{labels}} 1\n)
+    assert text =~ ~s(http_response_size_bytes_sum{#{labels}} 2\n)
+
+    assert text =~
+             ~s(http_request_outcomes_total{method="GET",route="/database",status_class="2xx",outcome="response"} 1\n)
+  end
+
+  defp assert_http_metrics(_options, _path, _text), do: :ok
 
   test "counts transaction, failed query and both repos against independent events" do
     instance =
