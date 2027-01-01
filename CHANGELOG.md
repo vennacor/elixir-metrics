@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Opt-in browser readiness and recovery metrics with a packaged ES module and ingestion Plug.
 - Optional series caps and label value allowlists for local metrics.
 - Local counters, gauges and histograms.
 - Default labels, default buckets, and `time` for timing a function.
