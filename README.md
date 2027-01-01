@@ -73,13 +73,45 @@ which the setting `default_buckets` changes. The buckets of a local histogram mu
 decimals, because `prometheus` writes no more.
 
 Keep label values few. A user id or a full URL makes a new series each time, and local metrics have
-no series limit. Label values are cut to 200 characters, and bytes that are not valid UTF-8 become `?`.
+no series limit by default. Label values are cut to 200 characters, and bytes that are not valid UTF-8 become `?`.
 
 A help text can only hold characters that `prometheus` accepts. A euro sign or a long dash, for
 example, stops the start.
 
 The start also fails for any other setting or definition that cannot work, such as an invalid name
 or two definitions of one name that differ.
+
+## Local limits
+
+Set either or both limits for a local metric, without Redis. For example, accept jobs only
+from the mail and billing queues and keep the first 20 combinations of queue and result.
+
+```elixir
+import VennacorMetrics.Definition
+
+{VennacorMetrics,
+ metrics: [counter(:jobs_total, "Jobs", labels: [:queue, :result])],
+ local_limits: [
+   jobs_total: [max_series: 20, allowed_values: [queue: [:mail, :billing]]]
+ ]}
+```
+
+Use the metric name without the namespace, or the name of a telemetry metric with dots
+changed to underscores. If two names share a metric, configure just one. Give each
+restricted label a nonempty list of values. Only the metric's own labels can be restricted.
+Values are compared as stored, after conversion to text, UTF-8 repair and truncation.
+
+A local `max_series` must be a positive integer. Each combination of labels, including
+defaults, takes one slot per metric per registry on the node. All histogram buckets share
+that slot. Writes to capped metrics run one at a time in the registry owner. Existing
+combinations keep recording and are never evicted. Each fake has its own allowance.
+
+Disallowed values and new combinations beyond the cap are dropped under the usual
+mistake rules. Telemetry reports them even in raise mode. The limits cover only writes
+through this library. Other collectors and shared metrics are unaffected.
+
+To roll back, remove `local_limits` and restart the library. Restarting clears local
+totals and frees all slots.
 
 ## Shared metrics
 

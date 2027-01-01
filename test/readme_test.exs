@@ -44,6 +44,19 @@ defmodule VennacorMetrics.ReadmeTest do
            ]
   end
 
+  test "the local limits example accepts only configured queues" do
+    [code] = blocks(section("Local limits"))
+    {library, _} = Code.eval_string(code)
+    start_supervised!(library)
+    VennacorMetrics.inc(:jobs_total, queue: "mail", result: :ok)
+
+    assert_raise ArgumentError, fn ->
+      VennacorMetrics.inc(:jobs_total, queue: :unknown, result: :ok)
+    end
+
+    assert samples() == [~s(jobs_total{queue="mail",result="ok"} 1)]
+  end
+
   test "the shared example starts, and its metrics are not served" do
     [library, recording] = blocks(section("Shared metrics"))
     {library, _} = Code.eval_string(library)

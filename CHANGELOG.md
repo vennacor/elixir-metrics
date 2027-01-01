@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Optional series caps and label value allowlists for local metrics.
 - Local counters, gauges and histograms.
 - Default labels, default buckets, and `time` for timing a function.
 - `VennacorMetrics.Plug` serves the metrics, and `render/0` returns the Prometheus text.
