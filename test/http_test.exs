@@ -437,22 +437,22 @@ defmodule VennacorMetrics.HttpTest do
     end
 
     assert text =~
-             ~s(http_response_size_bytes_count{method="GET",route="/dozen/:id",status="200"} 1)
+             ~s(http_response_size_bytes_count{method="GET",route="/dozen/:id",status="200"} 1\n)
 
     assert text =~
-             ~s(http_response_size_bytes_sum{method="GET",route="/dozen/:id",status="200"} 12)
+             ~s(http_response_size_bytes_sum{method="GET",route="/dozen/:id",status="200"} 12\n)
 
     assert text =~
-             ~s(http_response_size_bytes_count{method="GET",route="unmatched",status="401"} 1)
+             ~s(http_response_size_bytes_count{method="GET",route="unmatched",status="401"} 1\n)
 
     assert text =~
-             ~s(http_request_outcomes_total{method="GET",route="/dozen/:id",status_class="2xx",outcome="response"} 1)
+             ~s(http_request_outcomes_total{method="GET",route="/dozen/:id",status_class="2xx",outcome="response"} 1\n)
 
     assert text =~
-             ~s(http_request_outcomes_total{method="GET",route="unmatched",status_class="4xx",outcome="response"} 1)
+             ~s(http_request_outcomes_total{method="GET",route="unmatched",status_class="4xx",outcome="response"} 1\n)
 
-    assert text =~ ~s(db_queries_count{scope="request",name="/dozen/:id"} 1)
-    assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1)
+    assert text =~ ~s(db_queries_count{scope="request",name="/dozen/:id"} 1\n)
+    assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1\n)
     refute text =~ "/outer"
   end
 

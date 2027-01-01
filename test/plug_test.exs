@@ -350,12 +350,16 @@ defmodule VennacorMetrics.RequestTest do
     )
 
     text = VennacorMetrics.render(instance)
-    assert text =~ ~s(route="/orders/:id",status="200"} 2)
 
     assert text =~
-             ~s(http_request_duration_seconds_count{method="HEAD",route="/other",status="201"} 1)
+             ~s(http_request_duration_seconds_count{method="GET",route="/orders/:id",status="200"} 2\n)
 
-    assert text =~ ~s(route="unmatched",status="404"} 1)
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="HEAD",route="/other",status="201"} 1\n)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="404"} 1\n)
+
     assert text =~ "le=\"0.3\""
     refute text =~ "le=\"0.25\""
     refute text =~ "secret-marker"
@@ -387,9 +391,16 @@ defmodule VennacorMetrics.RequestTest do
     end
 
     text = VennacorMetrics.render(instance)
-    assert text =~ ~s(route="/items/:id",status="200"} 2)
-    assert text =~ ~s(route="/orders/:id",status="200"} 1)
-    assert text =~ ~s(route="unmatched",status="404"} 1)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/items/:id",status="200"} 2\n)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/orders/:id",status="200"} 1\n)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="404"} 1\n)
+
     refute text =~ "unknown-secret"
   end
 
@@ -404,7 +415,9 @@ defmodule VennacorMetrics.RequestTest do
 
     {:ok, {_, port}} = ThousandIsland.listener_info(server)
     assert Req.get!("http://127.0.0.1:#{port}/orders/1", retry: false).body == "hello world!"
-    assert VennacorMetrics.render(instance) =~ ~s(route="/orders/:id",status="200"} 1)
+
+    assert VennacorMetrics.render(instance) =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/orders/:id",status="200"} 1\n)
   end
 
   @tag :capture_log
@@ -453,20 +466,27 @@ defmodule VennacorMetrics.RequestTest do
     end)
 
     text = VennacorMetrics.render(instance)
-    assert text =~ ~s(route="unmatched",status="200"} 1)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="200"} 1\n)
+
     refute text =~ "/outer"
   end
 
   test "chunked headers record once before chunks", %{instance: instance} do
     Request.measure(conn(:get, "/stream"), [instance: instance, route: "/stream"], fn conn ->
       conn = send_chunked(conn, 200)
-      assert VennacorMetrics.render(instance) =~ ~s(route="/stream",status="200"} 1)
+
+      assert VennacorMetrics.render(instance) =~
+               ~s(http_request_duration_seconds_count{method="GET",route="/stream",status="200"} 1\n)
+
       {:ok, conn} = chunk(conn, "one")
       {:ok, conn} = chunk(conn, "two")
       conn
     end)
 
-    assert VennacorMetrics.render(instance) =~ ~s(route="/stream",status="200"} 1)
+    assert VennacorMetrics.render(instance) =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/stream",status="200"} 1\n)
   end
 
   test "stray Phoenix terminal cannot finish wrapper", %{instance: instance} do
@@ -476,7 +496,10 @@ defmodule VennacorMetrics.RequestTest do
     end)
 
     text = VennacorMetrics.render(instance)
-    assert text =~ ~s(route="/plain",status="202"} 1)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/plain",status="202"} 1\n)
+
     refute text =~ ~s(status="201")
   end
 
@@ -487,7 +510,10 @@ defmodule VennacorMetrics.RequestTest do
 
     Request.measure(conn(:get, "/unset"), [instance: instance, route: "/unset"], & &1)
     text = VennacorMetrics.render(instance)
-    assert text =~ ~s(route="/inner",status="200"} 1)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/inner",status="200"} 1\n)
+
     refute text =~ "/outer"
     refute text =~ "/unset"
   end
@@ -506,8 +532,12 @@ defmodule VennacorMetrics.RequestTest do
            ) == :oops
 
     text = VennacorMetrics.render(instance)
-    assert text =~ ~s(route="/throw",status="500"} 1)
-    assert text =~ ~s(route="/exit",status="500"} 1)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/throw",status="500"} 1\n)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/exit",status="500"} 1\n)
   end
 
   test "records failures once without changing them", %{instance: instance} do
@@ -525,8 +555,13 @@ defmodule VennacorMetrics.RequestTest do
     end
 
     text = VennacorMetrics.render(instance)
-    assert text =~ ~s(route="unmatched",status="400"} 1)
-    assert text =~ ~s(route="/late",status="202"} 1)
-    refute text =~ ~s(route="/late",status="500")
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="400"} 1\n)
+
+    assert text =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/late",status="202"} 1\n)
+
+    refute text =~ ~s(http_request_duration_seconds_count{method="GET",route="/late",status="500")
   end
 end
