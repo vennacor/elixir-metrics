@@ -162,7 +162,11 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
     end)
   end
 
+  defp metrics_start?({:start, {:{}, _, [module, :start_link, _]}}), do: metrics_module?(module)
   defp metrics_start?({module, _}), do: metrics_module?(module)
+
+  defp metrics_start?({{:., _, [_, :child_spec]}, _, [module, _]}), do: metrics_module?(module)
+  defp metrics_start?({{:., _, [_, :start_child]}, _, [_, module]}), do: metrics_module?(module)
 
   defp metrics_start?({{:., _, [module, function]}, _, _})
        when function in [:child_spec, :start_link],

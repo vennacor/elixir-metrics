@@ -115,14 +115,22 @@ defmodule VennacorMetrics.InstallerTest do
 
       File.write!(@application, @source)
 
-      File.write!(
-        "lib/fixture_web/telemetry.ex",
-        "children = [{VennacorMetrics, vm_metrics: true}]"
-      )
+      for child <- [
+            "{VennacorMetrics, vm_metrics: true}",
+            "Supervisor.child_spec(VennacorMetrics, id: :existing_metrics)",
+            "%{id: :existing_metrics, start: {VennacorMetrics, :start_link, [[]]}}"
+          ] do
+        File.write!("lib/fixture_web/telemetry.ex", "children = [#{child}]")
+        before = snapshot()
 
-      before = snapshot()
-      assert_raise Mix.Error, ~r/startup in lib\/fixture_web\/telemetry.ex/, fn -> install([]) end
-      assert snapshot() == before
+        for args <- [[], ["--preview"]] do
+          assert_raise Mix.Error, ~r(startup in lib/fixture_web/telemetry.ex), fn ->
+            install(args)
+          end
+
+          assert snapshot() == before
+        end
+      end
     end)
   end
 
