@@ -5,6 +5,7 @@ defmodule VennacorMetrics.Settings do
   alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
+  alias VennacorMetrics.LiveView
   alias VennacorMetrics.Metric
   alias VennacorMetrics.QueueSizes
   alias VennacorMetrics.Shared
@@ -25,6 +26,7 @@ defmodule VennacorMetrics.Settings do
     :http_requests,
     :browser,
     :jobs,
+    :live_view,
     :diagnostics,
     :samplers,
     :queue_sizes,
@@ -72,6 +74,8 @@ defmodule VennacorMetrics.Settings do
 
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
+
+    live_view = live_view(Keyword.get(options, :live_view, false))
 
     subscriptions =
       Http.subscriptions(http_definitions) ++
@@ -145,6 +149,7 @@ defmodule VennacorMetrics.Settings do
       http_definitions ++
         if(browser != [], do: VennacorMetrics.Browser.definitions(), else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
+        if(live_view, do: LiveView.definitions(), else: []) ++
         if(diagnostics, do: [], else: queues)
 
     metrics = metrics(options, built_in, shared, Definitions.convert(telemetry))
@@ -198,6 +203,7 @@ defmodule VennacorMetrics.Settings do
       http_requests: http_requests,
       browser: browser,
       jobs: jobs,
+      live_view: live_view,
       queue_sizes: queue_sizes,
       listener: Keyword.get(options, :listener, false),
       metrics: metrics,
@@ -239,6 +245,23 @@ defmodule VennacorMetrics.Settings do
     )
 
     Map.new(options) |> Map.put(:except, paths)
+  end
+
+  defp live_view(false), do: nil
+  defp live_view(true), do: []
+
+  defp live_view(options) do
+    ensure(Keyword.keyword?(options), "live_view must be true, false or [actions: [name]]")
+    check_known(options, [:actions], "live_view: unknown option")
+    actions = Keyword.get(options, :actions, [])
+
+    ensure(
+      proper_list?(actions) and
+        Enum.all?(actions, &(is_binary(&1) and &1 != "" and String.valid?(&1))),
+      "live_view: actions must be a list of nonempty strings"
+    )
+
+    Enum.uniq(actions)
   end
 
   defp connections(settings) do

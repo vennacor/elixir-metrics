@@ -327,8 +327,45 @@ or return to `http_requests: true` if there are no exclusions. Remove any `local
 disabled metrics. Restart the app to restore
 the original duration buckets and stop exporting the two extra metrics.
 
-The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
-websocket is not, and neither are channels.
+
+The first page load of a LiveView is an HTTP request and is measured. The `http_requests` group
+does not measure websocket work or channels; see Phoenix LiveView below for callback metrics.
+
+## Phoenix LiveView
+
+Enable local callback metrics and name the events whose actions may be exported:
+
+```elixir
+{VennacorMetrics, live_view: [actions: ["save", "delete"]]}
+```
+
+Add `use VennacorMetrics.LiveView` after `use Phoenix.LiveView` in each view to
+measure its defined `mount`, `handle_params`, `handle_event` and `render`
+callbacks. The local metrics are:
+
+| Metric | Labels |
+| --- | --- |
+| `live_view_callback_duration_seconds` | `view`, `phase`, `callback`, `action`, `outcome` |
+| `live_view_join_attempts_total` | `view`, `kind`, `outcome` |
+
+Unknown event names become `other`; parameters and socket IDs are not labels. If `local_limits` restricts the `action` label, include `""` for
+callbacks other than events. Disable the setting or remove the `use` to stop recording. Restart
+the instance to remove its handlers.
+
+The histogram measures callback entry to return or exception, separately for
+static and connected work. HEEx normally evaluates template expressions after
+`render/1` returns, so their time and later failures are excluded. This is not
+full rendering or navigation readiness. Component callbacks and views using
+`render_with/2` are not measured by the view wrapper. A killed process cannot
+report its unfinished callback. Wrapped callbacks can appear as overridable
+functions in stack traces.
+
+When the host can confirm the outcome of an attempt, it may call
+`VennacorMetrics.LiveView.join_attempt(MyView, :join, :success)` or use
+`:reconnect` and `:failure` as appropriate. Call once per confirmed outcome.
+A connected mount does not establish a join or reconnect; unobserved browser
+recovery and attempts produce no samples. Measure browser readiness separately.
+These local metrics do not require Redis or a LiveView dependency in non-web apps.
 
 ## Browser readiness and recovery
 

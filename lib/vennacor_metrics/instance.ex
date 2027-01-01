@@ -6,6 +6,7 @@ defmodule VennacorMetrics.Instance do
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
+  alias VennacorMetrics.LiveView
   alias VennacorMetrics.Local
   alias VennacorMetrics.Shared.Buffer
   alias VennacorMetrics.Shared.Sender
@@ -41,6 +42,7 @@ defmodule VennacorMetrics.Instance do
       Telemetry.Definitions.attach(instance, config.telemetry)
       if config.http_requests, do: Http.attach(instance, config.http_requests)
       if config.jobs, do: Jobs.attach(instance)
+      if config.live_view, do: LiveView.attach(instance, config.live_view)
       {:ok, {instance, %{}}}
     else
       :taken ->

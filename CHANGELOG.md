@@ -2,6 +2,7 @@
 
 ## Unreleased
 
+- Add opt-in LiveView callback metrics and explicit join attempt recording.
 - Opt-in browser readiness and recovery metrics with a packaged ES module and ingestion Plug.
 - Optional series caps and label value allowlists for local metrics.
 - Local counters, gauges and histograms.
