@@ -29,7 +29,8 @@ defmodule VennacorMetrics.MixProject do
       {:telemetry, "~> 1.0"},
       {:telemetry_metrics, "~> 1.0"},
       {:plug, "~> 1.16", optional: true},
-      {:jason, "~> 1.4", only: :test},
+      {:req, "~> 0.7.0", optional: true},
+      {:jason, "~> 1.4", optional: true},
       {:phoenix, "~> 1.8", only: :test},
       {:bandit, "~> 1.12", only: :test},
       # mix.lock keeps cowboy, cowlib and ranch at their last versions for OTP 26.

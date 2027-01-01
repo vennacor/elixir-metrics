@@ -79,8 +79,8 @@ defmodule VennacorMetrics.Http do
     end
   end
 
-  defp method(method) when method in @methods, do: method
-  defp method(_method), do: "OTHER"
+  def method(method) when method in @methods, do: method
+  def method(_method), do: "OTHER"
 
   defp route(%{plug: nil}), do: "unmatched"
 
