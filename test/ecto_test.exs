@@ -6,6 +6,147 @@ defmodule VennacorMetrics.EctoTest do
   @options [prefixes: [[:one], [:two], [:one]], callbacks: [:outer, :inner]]
   @ten_ms System.convert_time_unit(10, :millisecond, :native)
 
+  defmodule QueryPlug do
+    def init(options), do: options
+
+    def call(conn, _options) do
+      for _ <- 1..2, do: :telemetry.execute([:endpoint_repo, :query], %{}, %{})
+      Plug.Conn.send_resp(conn, 200, "ok")
+    end
+  end
+
+  defmodule EndpointRouter do
+    use Phoenix.Router
+
+    get("/selected/:id", QueryPlug, [])
+  end
+
+  for endpoint <- [SelectedA, SelectedB] do
+    defmodule endpoint do
+      use Phoenix.Endpoint, otp_app: :vennacor_metrics
+
+      plug(Plug.Telemetry, event_prefix: [:phoenix, :endpoint])
+      plug(EndpointRouter)
+    end
+  end
+
+  test "two Phoenix endpoints sharing query events keep separate request totals" do
+    ecto = [prefixes: [[:endpoint_repo]]]
+    a = Instances.start(endpoint: SelectedA, ecto: ecto, http_requests: true)
+    b = Instances.start(endpoint: SelectedB, ecto: ecto)
+    start_supervised!({SelectedA, server: false})
+    start_supervised!({SelectedB, server: false})
+
+    assert SelectedA.call(Plug.Test.conn(:get, "/selected/1"), []).status == 200
+    count = ~s(db_queries_count{scope="request",name="/selected/:id"})
+    sum = ~s(db_queries_sum{scope="request",name="/selected/:id"})
+
+    duration =
+      ~s(http_request_duration_seconds_count{method="GET",route="/selected/:id",status="200"})
+
+    assert VennacorMetrics.render(a) =~ "#{count} 1\n"
+    assert VennacorMetrics.render(a) =~ "#{sum} 2\n"
+    refute VennacorMetrics.render(b) =~ count
+
+    assert SelectedB.call(Plug.Test.conn(:get, "/selected/2"), []).status == 200
+    assert VennacorMetrics.render(a) =~ "#{count} 1\n"
+    assert VennacorMetrics.render(a) =~ "#{sum} 2\n"
+    assert VennacorMetrics.render(a) =~ "#{duration} 1\n"
+    assert VennacorMetrics.render(b) =~ "#{count} 1\n"
+    assert VennacorMetrics.render(b) =~ "#{sum} 2\n"
+    refute VennacorMetrics.render(b) =~ "http_request_duration_seconds"
+  end
+
+  test "failed and abandoned requests leave no query counts for another endpoint" do
+    a = Instances.start(endpoint: SelectedA, ecto: @options)
+    b = Instances.start(endpoint: SelectedB, ecto: @options)
+    conn_a = selected_conn(SelectedA)
+    conn_b = selected_conn(SelectedB)
+
+    selected_event(:start, conn_a)
+    query(:one, %{})
+    :telemetry.execute([:phoenix, :error_rendered], %{}, %{conn: conn_a, status: 500})
+
+    selected_event(:start, conn_a)
+    for _ <- 1..3, do: query(:one, %{})
+    selected_event(:start, conn_b)
+    query(:one, %{})
+    selected_event(:stop, conn_b)
+    selected_event(:stop, conn_a)
+
+    for instance <- [a, b] do
+      text = VennacorMetrics.render(instance)
+      assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1\n)
+      assert text =~ ~s(db_queries_sum{scope="request",name="unmatched"} 1\n)
+    end
+  end
+
+  test "a foreign start drops unfinished request jobs and restores the enclosing callback" do
+    instance = Instances.start(endpoint: SelectedA, ecto: @options)
+
+    operation(instance, :outer, fn ->
+      selected_event(:start, selected_conn(SelectedA))
+      job_event(:start, "Abandoned")
+      query(:one, %{})
+      selected_event(:start, selected_conn(SelectedB))
+      query(:one, %{})
+      job_event(:stop, "Abandoned")
+    end)
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_sum{scope="callback",name="outer"} 1\n)
+    refute text =~ ~s(scope="request")
+    refute text =~ "Abandoned"
+  end
+
+  test "late events after restart leave the peer's active query scope intact" do
+    opts = [endpoint: SelectedA, ecto: @options, http_requests: true]
+    a = Instances.start(opts)
+    b = Instances.start(endpoint: SelectedB, ecto: @options)
+    conn_a = selected_conn(SelectedA)
+    conn_b = selected_conn(SelectedB)
+    parent = self()
+
+    peer =
+      Task.async(fn ->
+        selected_event(:start, conn_b)
+        query(:one, %{})
+        send(parent, :peer_open)
+        assert_receive :finish_peer
+        query(:one, %{})
+        selected_event(:stop, conn_b)
+      end)
+
+    assert_receive :peer_open
+    selected_event(:start, conn_a)
+    for _ <- 1..3, do: query(:one, %{})
+    stop_supervised!(a)
+    start_supervised!(Instances.spec(opts, a))
+    selected_event(:stop, conn_a)
+    refute VennacorMetrics.render(a) =~ "db_queries_count"
+    refute VennacorMetrics.render(a) =~ "http_request_duration_seconds_count"
+
+    selected_event(:start, conn_a)
+    query(:one, %{})
+    selected_event(:stop, conn_a)
+    send(peer.pid, :finish_peer)
+    Task.await(peer)
+
+    for {instance, sum} <- [{a, 1}, {b, 2}] do
+      text = VennacorMetrics.render(instance)
+      assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1\n)
+      assert text =~ ~s(db_queries_sum{scope="request",name="unmatched"} #{sum}\n)
+    end
+  end
+
+  defp selected_conn(endpoint) do
+    %{method: "GET", status: 200, private: %{phoenix_endpoint: endpoint}, request_path: "/"}
+  end
+
+  defp selected_event(event, conn) do
+    :telemetry.execute([:phoenix, :endpoint, event], %{}, %{conn: conn})
+  end
+
   test "combines distinct repo events and records known fields only" do
     instance = Instances.start(ecto: @options)
     query(:one, %{total_time: @ten_ms})

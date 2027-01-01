@@ -70,6 +70,7 @@ defmodule VennacorMetrics.Http do
     config = %{
       instance: instance,
       owner: config.owner,
+      endpoint: config.endpoint,
       ecto: config.ecto != nil,
       http_requests: config.http_requests
     }
@@ -84,14 +85,43 @@ defmodule VennacorMetrics.Http do
       :http_requests,
       events,
       "an HTTP request was not recorded",
-      fn event, _measurements, metadata -> handle(event, metadata, config) end
+      fn event, _measurements, metadata -> select(event, metadata, config) end
     )
+  end
+
+  defp select(event, metadata, %{endpoint: nil} = config), do: handle(event, metadata, config)
+
+  defp select(event, metadata, %{instance: instance, endpoint: endpoint, owner: owner} = config) do
+    key = {__MODULE__, instance}
+    start? = event == [:phoenix, :endpoint, :start]
+
+    case Process.get(key) do
+      %{owner: ^owner} -> :ok
+      _ -> Process.delete(key)
+    end
+
+    cond do
+      match?(%{conn: %{private: %{phoenix_endpoint: ^endpoint}}}, metadata) ->
+        handle(event, metadata, config)
+
+      start? or event in @record_events ->
+        Process.delete(key)
+
+        if config.ecto do
+          if start?, do: Ecto.open_request(instance, owner)
+          Ecto.take(instance, :request)
+        end
+
+      true ->
+        :ok
+    end
   end
 
   defp handle([:phoenix, :endpoint, :start], %{conn: conn}, %{instance: instance} = config) do
     if config.ecto, do: Ecto.open_request(instance, config.owner)
 
     request = %{
+      owner: config.owner,
       start: System.monotonic_time(),
       method: if(conn.method == "HEAD", do: "HEAD"),
       route: "",

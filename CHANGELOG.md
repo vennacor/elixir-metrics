@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased
+
+- Opt-in Phoenix endpoint selection for HTTP metrics and Ecto request counts.
+
 ## 0.1.0
 
 - Phoenix setup with `mix vennacor_metrics.install` and an optional private scrape listener.
