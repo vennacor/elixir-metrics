@@ -3,6 +3,7 @@ defmodule VennacorMetrics.Instance do
   use GenServer
 
   alias VennacorMetrics.Diagnostics
+  alias VennacorMetrics.Fake
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
   alias VennacorMetrics.Local
@@ -40,7 +41,7 @@ defmodule VennacorMetrics.Instance do
       Telemetry.Definitions.attach(instance, config.telemetry)
       if config.http_requests, do: Http.attach(instance, config.http_requests)
       if config.jobs, do: Jobs.attach(instance)
-      {:ok, instance}
+      {:ok, {instance, %{}}}
     else
       :taken ->
         {:stop, "diagnostics already enabled in this registry"}
@@ -50,8 +51,43 @@ defmodule VennacorMetrics.Instance do
     end
   end
 
+  def record_limited(owner, fake, name, operation, value, labels) do
+    GenServer.call(owner, {:record, fake, name, operation, value, labels}, :infinity)
+  catch
+    :exit, _ -> :error
+  end
+
   @impl true
-  def terminate(_reason, instance) do
+  def handle_call(
+        {:record, fake, name, operation, value, labels},
+        _from,
+        {instance, local} = state
+      ) do
+    config = config(instance)
+    metric = config.metrics[name]
+    series = if fake, do: Fake.series(fake), else: local
+    tuples = Map.get(series, name, MapSet.new())
+
+    if MapSet.size(tuples) >= metric.max_series and not MapSet.member?(tuples, labels) do
+      {:reply, {:series_limit, "metric [#{name}]: local series limit reached"}, state}
+    else
+      updated = Map.put(series, name, MapSet.put(tuples, labels))
+
+      if fake do
+        Fake.record(fake, operation, metric, value, labels)
+        Fake.put_series(fake, updated)
+        {:reply, :ok, state}
+      else
+        result = Local.record(config.registry, metric, operation, value, labels)
+        {:reply, result, if(result == :ok, do: {instance, updated}, else: state)}
+      end
+    end
+  rescue
+    ArgumentError -> {:reply, :error, state}
+  end
+
+  @impl true
+  def terminate(_reason, {instance, _series}) do
     owner = self()
     if match?(%{owner: ^owner}, config(instance)), do: cleanup(instance)
   end

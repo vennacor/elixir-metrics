@@ -15,6 +15,7 @@ defmodule VennacorMetrics.Settings do
     :namespace,
     :default_labels,
     :metrics,
+    :local_limits,
     :default_buckets,
     :mistakes,
     :vm_metrics,
@@ -25,7 +26,8 @@ defmodule VennacorMetrics.Settings do
     :jobs,
     :diagnostics,
     :samplers,
-    :queue_sizes
+    :queue_sizes,
+    :listener
   ]
   @buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
   @largest 1.7976931348623157e308
@@ -60,6 +62,17 @@ defmodule VennacorMetrics.Settings do
 
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
+
+    subscriptions =
+      if(http_requests, do: Http.subscriptions(), else: []) ++
+        if(jobs, do: Jobs.subscriptions(), else: [])
+
+    telemetry =
+      Definitions.select(
+        telemetry,
+        subscriptions,
+        namespace(Keyword.get(options, :namespace, ""), "namespace")
+      )
 
     queue_sizes = queue_sizes(Keyword.get(options, :queue_sizes))
 
@@ -133,7 +146,35 @@ defmodule VennacorMetrics.Settings do
       )
     end
 
-    if diagnostics, do: check_series(Map.merge(metrics, collected))
+    all = Map.merge(metrics, collected)
+    if diagnostics, do: check_series(all)
+    limited = local_limits(all, Keyword.get_values(options, :local_limits))
+    {collected, metrics} = Map.split(limited, Map.keys(collected))
+
+    if diagnostics do
+      for definition <- Diagnostics.definitions(queue_sizes) do
+        ensure(
+          collected[definition.name] == all[definition.name],
+          "diagnostic metrics cannot be limited"
+        )
+      end
+
+      if queue_sizes do
+        count = Enum.sum(for setting <- queue_sizes, do: length(setting.queues))
+
+        for {name, required} <- [
+              {"queue_size", 3 * count},
+              {"queue_oldest_pending_job_age_seconds", count}
+            ] do
+          cap = collected[name].max_series
+
+          ensure(
+            is_nil(cap) or cap >= required,
+            "metric [#{name}] needs at least #{required} series for complete samples"
+          )
+        end
+      end
+    end
 
     %{
       id: make_ref(),
@@ -146,6 +187,7 @@ defmodule VennacorMetrics.Settings do
       http_requests: http_requests,
       jobs: jobs,
       queue_sizes: queue_sizes,
+      listener: Keyword.get(options, :listener, false),
       metrics: metrics,
       diagnostics: diagnostics,
       collected: collected,
@@ -238,6 +280,63 @@ defmodule VennacorMetrics.Settings do
     |> Enum.reduce(%{}, &add/2)
     |> check_series()
     |> check_shared(shared)
+  end
+
+  defp local_limits(metrics, []), do: metrics
+
+  defp local_limits(metrics, [limits]) do
+    ensure(Keyword.keyword?(limits), "local_limits must be a keyword list")
+
+    Enum.reduce(limits, metrics, fn {key, options}, metrics ->
+      metric = metrics[to_string(key)]
+      ensure(match?(%Metric{shared: false}, metric), "local_limits needs a local metric")
+      ensure(metric.max_series == nil and metric.allowed_values == %{}, "duplicate local limit")
+      ensure(Keyword.keyword?(options) and options != [], "local_limits needs options")
+      check_known(options, [:max_series, :allowed_values], "unknown local limit")
+      ensure(Keyword.keys(options) == Enum.uniq(Keyword.keys(options)), "duplicate local option")
+
+      cap = options[:max_series]
+
+      ensure(
+        not Keyword.has_key?(options, :max_series) or (is_integer(cap) and cap > 0),
+        "local max_series must be a positive integer"
+      )
+
+      allowed =
+        case Keyword.fetch(options, :allowed_values) do
+          :error -> %{}
+          {:ok, labels} -> allowed_values(metric, labels)
+        end
+
+      Map.new(metrics, fn {name, other} ->
+        if same_name?(metric, other),
+          do: {name, %{other | max_series: cap, allowed_values: allowed}},
+          else: {name, other}
+      end)
+    end)
+  end
+
+  defp local_limits(_, _), do: invalid("duplicate local_limits")
+
+  defp allowed_values(metric, labels) do
+    ensure(Keyword.keyword?(labels) and labels != [], "allowed_values needs a keyword list")
+
+    Enum.reduce(labels, %{}, fn {key, values}, allowed ->
+      index = Enum.find_index(metric.labels, &(&1 == to_string(key)))
+      ensure(index != nil, "allowed_values needs a declared label")
+      ensure(not Map.has_key?(allowed, index), "duplicate allowed_values label")
+      ensure(proper_list?(values) and values != [], "allowed_values needs a nonempty list")
+
+      texts =
+        MapSet.new(values, fn value ->
+          case Text.from(value) do
+            {:ok, text} -> text
+            :error -> invalid("allowed_values entry cannot be turned into text")
+          end
+        end)
+
+      Map.put(allowed, index, texts)
+    end)
   end
 
   defp add(metric, metrics) do

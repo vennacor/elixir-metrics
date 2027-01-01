@@ -26,6 +26,7 @@ defmodule VennacorMetrics do
     * `:namespace` - goes in front of every name. Empty by default.
     * `:default_labels` - a keyword list of labels added to every metric.
     * `:metrics` - a list of definitions, see `VennacorMetrics.Definition`.
+    * `:local_limits` - per-metric `:max_series` and `:allowed_values` for local metrics.
     * `:default_buckets` - the buckets of histograms that name none.
     * `:mistakes` - `:raise` or `:report`. By default mistakes raise under Mix in the
       `dev` and `test` environments, and are reported to `Logger` everywhere else.
@@ -42,11 +43,14 @@ defmodule VennacorMetrics do
     * `:samplers` - named lists of gauges for `sample/2`.
     * `:queue_sizes` - `[queues: [:mail]]` measures how many jobs are in these queues of Oban,
       and `oban: MyApp.Oban` names another instance. A list of such lists measures several.
+    * `:listener` - private HTTP scrape settings `:ip`, `:port`, and optional `:path`.
+      Disabled by default. See the README for the allowed addresses and required dependencies.
   """
 
   alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Instance
+  alias VennacorMetrics.Listener
   alias VennacorMetrics.Local
   alias VennacorMetrics.Metric
   alias VennacorMetrics.QueueSizes
@@ -87,7 +91,10 @@ defmodule VennacorMetrics do
 
       sending = if config.shared && config.shared.send, do: [Buffer, Sender], else: []
       sizes = if Enum.any?(config.queue_sizes || [], & &1.run), do: [QueueSizes], else: []
-      children = for child <- [Instance] ++ sending ++ sizes, do: {child, fn -> config end}
+      listener = if config.listener == false, do: [], else: [Listener]
+
+      children =
+        for child <- listener ++ [Instance] ++ sending ++ sizes, do: {child, fn -> config end}
 
       case Supervisor.start_link(children, supervisor) do
         {:error, {:shutdown, {:failed_to_start_child, Instance, message}}} -> {:error, message}
@@ -99,6 +106,14 @@ defmodule VennacorMetrics do
   @doc "Publishes a complete map of configured gauge values, keeping the last sample on failure."
   @spec sample(atom(), (-> map() | :error)) :: :ok | :error
   def sample(name, read), do: Diagnostics.sample(__MODULE__, name, read)
+
+  @doc "Returns the private listener's bound address and port, failure reason, or `:disabled`."
+  @spec listener_status(atom()) :: Listener.status()
+  def listener_status(instance \\ __MODULE__), do: Listener.call(instance, :status)
+
+  @doc "Stops and starts the private listener for an instance, returning its new status."
+  @spec restart_listener(atom()) :: Listener.status()
+  def restart_listener(instance \\ __MODULE__), do: Listener.call(instance, :restart)
 
   @doc "Adds 1 to a counter or gauge."
   @spec inc(name()) :: :ok
@@ -217,6 +232,9 @@ defmodule VennacorMetrics do
       {:error, message} ->
         mistake(config, message, mistakes)
 
+      {:series_limit, message} ->
+        mistake(config, message, mistakes, "series_limit")
+
       :error ->
         Diagnostics.drop(config, "partial_write")
         not_running()
@@ -225,10 +243,12 @@ defmodule VennacorMetrics do
 
   @doc false
   @spec mistake(map(), String.t(), :report | nil) :: :ok
-  def mistake(config, message, mistakes) do
+  def mistake(config, message, mistakes), do: mistake(config, message, mistakes, "invalid")
+
+  defp mistake(config, message, mistakes, reason) do
     case {Fake.find(config.instance), mistakes} do
       {nil, _} ->
-        Diagnostics.drop(config, "invalid")
+        Diagnostics.drop(config, reason)
         Report.mistake(%{mistakes: mistakes || config.mistakes}, message)
 
       {_fake, nil} ->
@@ -241,9 +261,17 @@ defmodule VennacorMetrics do
 
   defp keep(config, metric, operation, value, label_values) do
     case Fake.find(config.instance) do
-      nil when metric.shared -> share(config, metric, value, label_values)
-      nil -> keep_local(config, metric, operation, value, label_values)
-      fake -> Fake.record(fake, operation, metric, value, label_values)
+      fake when metric.max_series != nil ->
+        Instance.record_limited(config.owner, fake, metric.name, operation, value, label_values)
+
+      nil when metric.shared ->
+        share(config, metric, value, label_values)
+
+      nil ->
+        keep_local(config, metric, operation, value, label_values)
+
+      fake ->
+        Fake.record(fake, operation, metric, value, label_values)
     end
   end
 

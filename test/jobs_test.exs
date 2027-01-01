@@ -118,6 +118,25 @@ defmodule VennacorMetrics.JobsTest do
     assert Instances.logged(fn -> send_event(:stop, :success) end) == []
   end
 
+  test "diagnostics require room for complete queue snapshots across all connections" do
+    options = [
+      diagnostics: true,
+      queue_sizes: [[queues: [:mail, :mail]], [oban: MyApp.Oban, queues: [:mail]]]
+    ]
+
+    for {metric, cap} <- [
+          queue_size: 5,
+          queue_oldest_pending_job_age_seconds: 1,
+          metrics_collect_failures_total: 1,
+          metrics_collect_last_success_timestamp_seconds: 1,
+          queue_backlog_sample_up: 1,
+          metrics_dropped_writes_total: 1
+        ] do
+      assert {:error, _} =
+               Settings.check([local_limits: [{metric, [max_series: cap]}]] ++ options, :bad_cap)
+    end
+  end
+
   test "a global fake keeps missing Oban out of live diagnostics" do
     instance =
       Instances.start(diagnostics: true, queue_sizes: [oban: Missing.Oban, queues: [:mail]])
@@ -368,6 +387,35 @@ defmodule VennacorMetrics.JobsPostgresTest do
     measure(instance)
     assert Enum.uniq(Map.values(sizes(instance))) == [0]
     assert Enum.uniq(Map.values(ages(instance))) == [0.0]
+  end
+
+  test "a rejected queue label discards only its connection's snapshot", %{repo: repo} do
+    ObanApp.start_oban(repo, name: Oban, prefix: @prefix, queues: [])
+    ObanApp.start_oban(repo, name: MyApp.Oban, prefix: @other_prefix, queues: [])
+
+    instance =
+      Instances.start(
+        diagnostics: true,
+        queue_sizes: [[queues: [:sms]], [oban: MyApp.Oban, queues: [:mail]]],
+        local_limits: [
+          queue_size: [max_series: 6],
+          queue_oldest_pending_job_age_seconds: [max_series: 2, allowed_values: [queue: [:mail]]]
+        ]
+      )
+
+    [first, second] = VennacorMetrics.Instance.config(instance).queue_sizes
+    assert :error = QueueSizes.measure(instance, first, fn -> 105 end)
+    assert :ok = QueueSizes.measure(instance, second, fn -> 120 end)
+    assert map_size(sizes(instance)) == 3
+    assert sizes(instance)[{"MyApp.Oban", "mail", "pending"}] == 0
+
+    assert lines(instance, "metrics_collect_last_success_timestamp_seconds") == [
+             ~s({gauge="queue_sizes:MyApp.Oban"} 120)
+           ]
+
+    assert ~s({connection="oban",queue="sms"} 0) in lines(instance, "queue_backlog_sample_up")
+    assert ~s({reason="invalid"} 1) in lines(instance, "metrics_dropped_writes_total")
+    assert ~s({reason="partial_write"} 3) in lines(instance, "metrics_dropped_writes_total")
   end
 
   test "publishes complete snapshots independently on two targets", %{repo: repo} do

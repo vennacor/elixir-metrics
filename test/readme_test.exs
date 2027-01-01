@@ -44,6 +44,19 @@ defmodule VennacorMetrics.ReadmeTest do
            ]
   end
 
+  test "the local limits example accepts only configured queues" do
+    [code] = blocks(section("Local limits"))
+    {library, _} = Code.eval_string(code)
+    start_supervised!(library)
+    VennacorMetrics.inc(:jobs_total, queue: "mail", result: :ok)
+
+    assert_raise ArgumentError, fn ->
+      VennacorMetrics.inc(:jobs_total, queue: :unknown, result: :ok)
+    end
+
+    assert samples() == [~s(jobs_total{queue="mail",result="ok"} 1)]
+  end
+
   test "the shared example starts, and its metrics are not served" do
     [library, recording] = blocks(section("Shared metrics"))
     {library, _} = Code.eval_string(library)
@@ -64,6 +77,20 @@ defmodule VennacorMetrics.ReadmeTest do
 
     assert Enum.filter(samples(), &String.starts_with?(&1, "phoenix_")) ==
              [~s(phoenix_endpoint_stop_duration{status="200"} 2)]
+  end
+
+  test "the summary example records a histogram" do
+    [_, example | _] = blocks(section("Telemetry definitions"))
+    {definition, _} = Code.eval_string("import Telemetry.Metrics\n" <> example)
+    start_supervised!({VennacorMetrics, telemetry: [definition]})
+
+    :telemetry.execute(
+      [:phoenix, :endpoint, :stop],
+      %{duration: System.convert_time_unit(100, :millisecond, :native)},
+      %{}
+    )
+
+    assert ~s(phoenix_endpoint_stop_duration_count 1) in samples()
   end
 
   test "the Erlang VM metric it names exists" do

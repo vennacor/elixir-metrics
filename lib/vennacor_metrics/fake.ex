@@ -23,7 +23,7 @@ defmodule VennacorMetrics.Fake do
     if global? and not :ets.insert_new(@table, {{:global, instance}, self()}) do
       {:error, :global_active}
     else
-      :ets.insert(@table, {{:fake, {instance, self()}}, nil})
+      :ets.insert_new(@table, {{:fake, {instance, self()}}, %{}})
       :ok
     end
   end
@@ -54,6 +54,10 @@ defmodule VennacorMetrics.Fake do
     labels = metric.labels |> Enum.zip(label_values) |> Map.new()
     keep(:call, fake, %{operation: operation, name: metric.name, value: value, labels: labels})
   end
+
+  def series(fake), do: :ets.lookup_element(@table, {:fake, fake}, 2, %{})
+
+  def put_series(fake, series), do: :ets.update_element(@table, {:fake, fake}, {2, series})
 
   @spec add_mistake(t(), String.t()) :: :ok
   def add_mistake(fake, message), do: keep(:mistake, fake, message)

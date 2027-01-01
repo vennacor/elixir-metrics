@@ -73,13 +73,45 @@ which the setting `default_buckets` changes. The buckets of a local histogram mu
 decimals, because `prometheus` writes no more.
 
 Keep label values few. A user id or a full URL makes a new series each time, and local metrics have
-no series limit. Label values are cut to 200 characters, and bytes that are not valid UTF-8 become `?`.
+no series limit by default. Label values are cut to 200 characters, and bytes that are not valid UTF-8 become `?`.
 
 A help text can only hold characters that `prometheus` accepts. A euro sign or a long dash, for
 example, stops the start.
 
 The start also fails for any other setting or definition that cannot work, such as an invalid name
 or two definitions of one name that differ.
+
+## Local limits
+
+Set either or both limits for a local metric, without Redis. For example, accept jobs only
+from the mail and billing queues and keep the first 20 combinations of queue and result.
+
+```elixir
+import VennacorMetrics.Definition
+
+{VennacorMetrics,
+ metrics: [counter(:jobs_total, "Jobs", labels: [:queue, :result])],
+ local_limits: [
+   jobs_total: [max_series: 20, allowed_values: [queue: [:mail, :billing]]]
+ ]}
+```
+
+Use the metric name without the namespace, or the name of a telemetry metric with dots
+changed to underscores. If two names share a metric, configure just one. Give each
+restricted label a nonempty list of values. Only the metric's own labels can be restricted.
+Values are compared as stored, after conversion to text, UTF-8 repair and truncation.
+
+A local `max_series` must be a positive integer. Each combination of labels, including
+defaults, takes one slot per metric per registry on the node. All histogram buckets share
+that slot. Writes to capped metrics run one at a time in the registry owner. Existing
+combinations keep recording and are never evicted. Each fake has its own allowance.
+
+Disallowed values and new combinations beyond the cap are dropped under the usual
+mistake rules. Telemetry reports them even in raise mode. The limits cover only writes
+through this library. Other collectors and shared metrics are unaffected.
+
+To roll back, remove `local_limits` and restart the library. Restarting clears local
+totals and frees all slots.
 
 ## Shared metrics
 
@@ -258,6 +290,55 @@ other paths, give them in full:
 The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
 websocket is not, and neither are channels.
 
+## Outgoing HTTP with Req
+
+For Req 0.7, add `{:req, "~> 0.7.0"}` to the app and include
+`VennacorMetrics.Req.definitions()` in the local metrics list. No Redis is needed.
+
+```elixir
+alias VennacorMetrics.Req, as: Client
+
+{VennacorMetrics, metrics: Mailer.Metrics.all() ++ Client.definitions()}
+
+client =
+  Req.new(base_url: "https://api.example.com")
+  |> Client.attach(
+    hosts: ["api.example.com", "download.example.com"],
+    operations: ["list"],
+    operation: fn request -> if request.url.path == "/messages", do: "list" end,
+    rate_limited?: fn response -> Req.Response.get_header(response, "x-quota-left") == ["0"] end
+  )
+
+Client.request(client, url: "/messages", params: [page: 1])
+```
+
+Use `Client.request/2` wherever you want to measure a call. It returns the same
+result as `Req.request/2`. Calling Req directly skips measurement. Attaching again
+replaces the settings. To roll back, switch back to `Req.request/2`, then remove
+the attachment and definitions.
+
+- `http_client_request_duration_seconds` measures one call through the final response,
+  including redirects and retry waits. Each page starts a new call. A final transport
+  error increments `http_client_connection_failures_total` instead.
+- `http_client_attempts_total` counts each completed adapter call on its actual host and
+  method. The outcome is the numeric status, `timeout`, `transport_error` or `rate_limited`.
+  A 429 always counts as limited. Only a 403 for which `rate_limited?` returns `true`
+  counts as limited. The callback receives the raw adapter response before decompression
+  and decoding. A callback failure leaves the status at 403.
+- `http_client_retries_total` counts retries when they reach the adapter, using Req 0.7's
+  private retry count. Like duration and failures, it uses the original host and method.
+
+List host names without ports. Hosts are lowercased. The operation callback runs once
+on the first resolved request. Unknown hosts and unlisted or failed operation results
+become `other`. Without a callback the operation is empty. Keep both lists small and
+static. Only attempts and retries carry the operation.
+
+Measurement requires the adapter to run in the caller. Short circuits and attempts
+that raise before returning have no attempt sample. For example, a Finch pool checkout
+timeout that raises produces no sample. If response processing fails
+after an HTTP response, its status still contributes to duration. With `into: :self`
+the clock stops when Req returns, before the caller reads the stream.
+
 ## Oban jobs
 
 `jobs: true` measures the jobs of [Oban](https://github.com/oban-bg/oban):
@@ -390,12 +471,15 @@ complete values for `assert_set` without changing live metrics.
 
 A missed read loses no observations. Invalid submitted values count as `invalid`, and otherwise
 valid values discarded with an incomplete batch count as `partial_write`. Failed recording
-callbacks count once as `callback`. Shared buffer and store refusals use `series_limit` or
-`schema_conflict`. Shared writes discarded during a send or buffer restart count
+callbacks count once as `callback`. A full local or shared allowance counts as `series_limit`.
+Incompatible shared definitions count as `schema_conflict`. Shared writes lost during a send or buffer restart count
 as `redis_unavailable` even when delivery is uncertain. Values kept for retry do not count.
-Local metrics have no series
-cap. Counts reset on instance restart and cannot capture unread
-messages, a killed process or a broken reporter.
+Counts reset on instance restart and cannot capture unread messages, a killed process or a broken reporter.
+
+With diagnostics enabled, local caps must fit every configured queue across all connections.
+Allow three `queue_size` series and one `queue_oldest_pending_job_age_seconds` series per queue.
+Smaller caps prevent startup. A disallowed queue label fails that connection's whole sample.
+The four health and loss metrics above have fixed labels and reject `local_limits` settings.
 
 To roll back, stop calling `sample/2`, remove `samplers` and `diagnostics`, and restart.
 Existing queue gauges keep their schedule. Remove queries that depend on the health metrics.
@@ -425,7 +509,21 @@ import Telemetry.Metrics
 | `sum` | A counter, which refuses negative values. With `reporter_options: [prometheus_type: :gauge]`, a gauge that can go down |
 | `last_value` | A gauge |
 | `distribution` | A histogram with `reporter_options: [buckets: [...]]`, or the default buckets |
-| `summary` | None. Summaries are skipped, and one report at the start names them |
+| `summary` | Skipped unless explicitly selected as a histogram with `prometheus_type: :histogram` and buckets |
+
+For a Phoenix duration summary, opt in per definition:
+
+```elixir
+summary("phoenix.endpoint.stop.duration",
+  unit: {:native, :second},
+  reporter_options: [prometheus_type: :histogram, buckets: [0.2, 0.5]]
+)
+```
+
+Buckets are required and use the output unit, so set `unit` explicitly for native durations.
+This exports a histogram, not summary quantiles; names gain no unit suffix. Remove the marker
+and restart to skip the summary again. A selected summary cannot share the same name and event
+with another telemetry definition; combine filters into one definition instead.
 
 The name is that of the definition with `_` between the parts, such as
 `mailer_repo_query_queue_time`. It does not get your namespace. The tags become the labels, and the
@@ -459,6 +557,33 @@ It needs the `plug` package, which every Phoenix app has. While the library is n
 answers with status 503.
 
 `VennacorMetrics.render/0` returns the same text as a string, for example to serve it on another port.
+
+### Private scrape listener
+
+Add `{:bandit, "~> 1.12"}` and `{:plug, "~> 1.16"}` to your app's dependencies
+and recompile the library. In your supervision tree, set:
+
+```elixir
+{VennacorMetrics, listener: [ip: {127, 0, 0, 1}, port: 9568, path: "/metrics"]}
+```
+
+The listener serves this instance over HTTP without involving the Phoenix router.
+It accepts literal IP tuples for loopback, RFC 1918 and IPv6 unique-local
+addresses. It has no TLS or authentication. Bind to loopback for local-only
+access and restrict network access separately when binding to a private
+interface. Specify the interface address in a container. Wildcard and public
+addresses are rejected.
+
+The default path is `/metrics`. GET serves Prometheus text and HEAD returns an
+empty body. Neither counts as an application request. Port `0` asks the OS to
+assign a port, which `VennacorMetrics.listener_status/0` returns as
+`{:ok, {ip, port}}`. Both status and restart accept an instance name.
+
+Bind and dependency failures leave recording active and return
+`{:error, reason}` through status. After fixing a bind failure, call
+`VennacorMetrics.restart_listener/0` to retry the same address and port.
+Remove the `listener:` setting (or set it to `false`) and restart the metrics
+supervisor to close the socket and restore the default `:disabled` status.
 
 ## Mistakes
 

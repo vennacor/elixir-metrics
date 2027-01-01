@@ -88,6 +88,39 @@ defmodule VennacorMetrics.ReportTest do
     Task.await(task)
   end
 
+  test "local caps and invalid labels count separately and fakes keep their own allowance" do
+    instance =
+      Instances.start(
+        diagnostics: true,
+        metrics: [Definition.counter(:jobs, "", labels: [:queue])],
+        samplers: [pool: [Definition.gauge(:idle, "")]],
+        local_limits: [
+          jobs: [max_series: 1, allowed_values: [queue: [:mail, :sms]]],
+          idle: [max_series: 1]
+        ]
+      )
+
+    record = fn queue -> VennacorMetrics.record(instance, :inc, :jobs, 1, queue: queue) end
+    assert :ok = record.(:mail)
+    assert_raise ArgumentError, ~r/series limit/, fn -> record.(:sms) end
+    assert_raise ArgumentError, ~r/not allowed/, fn -> record.(:secret) end
+    assert :ok = record.(:mail)
+
+    for value <- [1, 0],
+        do: assert(:ok = Diagnostics.sample(instance, :pool, fn -> %{idle: value} end))
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(jobs{queue="mail"} 2)
+    assert text =~ ~s(writes_total{reason="series_limit"} 1)
+    assert text =~ ~s(writes_total{reason="invalid"} 1)
+    assert text =~ "idle 0"
+    refute text =~ "secret"
+    VennacorMetrics.Testing.fake(instance: instance)
+    assert :ok = record.(:sms)
+    assert_raise ArgumentError, ~r/series limit/, fn -> record.(:mail) end
+    assert VennacorMetrics.render(instance) == text
+  end
+
   test "only configured collectors and fixed reasons appear" do
     instance = Instances.start(diagnostics: true)
     assert :error = Diagnostics.sample(instance, :unknown, fn -> %{} end)
