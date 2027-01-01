@@ -127,10 +127,40 @@ test("hide terminates both pending timers even before the visibility listener ru
   document.visibilityState = "hidden"
   document.dispatchEvent(new Event("visibilitychange"))
   document.visibilityState = "visible"
-  outage.attempt("reconnect")("success")
   outage.ready()
   assert.deepEqual(sent, ["home\nabandoned", "list\nready\n0", "list\ndisconnect", "list\nabandoned"])
 })
+
+for (const kind of ["join", "reconnect"]) {
+  test(`hiding during ${kind} leaves later visible outages measurable`, () => {
+    let page = browserMetrics(options).start("home")
+    if (kind === "reconnect") {
+      page.ready()
+      page = page.disconnect()
+    }
+    const late = page.attempt(kind)
+    sent = []
+    document.visibilityState = "hidden"
+    document.dispatchEvent(new Event("visibilitychange"))
+    page = page.disconnect()
+    page.ready()
+    time = 5000
+    document.visibilityState = "visible"
+    document.dispatchEvent(new Event("visibilitychange"))
+    late("success")
+    page = page.disconnect()
+    page.attempt(kind)("success")
+    page.ready()
+    const outage = page.disconnect()
+    outage.attempt("reconnect")("success")
+    time = 6000
+    outage.ready()
+    assert.deepEqual(sent, [
+      "home\nabandoned", `home\n${kind}\nsuccess`, "home\ndisconnect",
+      "home\nreconnect\nsuccess", "home\nrecovery\n1000",
+    ])
+  })
+}
 
 test("opt-out, synthetic traffic, unknown pages and unavailable clocks are silent", () => {
   for (const opts of [{}, { ...options, enabled: false }, { ...options, synthetic: true }]) {

@@ -351,8 +351,9 @@ Local histograms `browser_ready_seconds` and `browser_recovery_seconds` use
 the page label. `browser_transport_attempts_total` adds kind and outcome.
 `browser_events_total` adds the event name, one of `disconnect`,
 `first_failure` (once per pending interval) or `abandoned`. Hiding or replacing
-a page abandons a pending interval. A ready page can still measure a new
-outage after the tab becomes visible again. Attempts spanning a hide are ignored.
+a page abandons a pending interval. After a tab switch, fresh visible attempts
+still count. Call `ready()` on the next usable visible render to measure future
+outages without restarting the abandoned timer. Attempts spanning a hide are ignored.
 Hidden and synthetic visits send nothing. Missing clocks and failed requests
 can lose observations. Sending is asynchronous with no retries or Redis.
 
