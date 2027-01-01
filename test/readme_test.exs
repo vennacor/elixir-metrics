@@ -99,6 +99,35 @@ defmodule VennacorMetrics.ReadmeTest do
     assert VennacorMetrics.render() =~ "\n#{name} "
   end
 
+  test "plain Plug examples measure requests with the default instance" do
+    start_supervised!({VennacorMetrics, http_requests: true})
+    [handler, call] = blocks(section("Plain Plug requests"))
+
+    {{router, plug}, _} =
+      Code.eval_string("""
+      defmodule Readme.Router do
+        use Plug.Router
+        plug :match
+        plug :dispatch
+        #{handler}
+      end
+
+      defmodule Readme.PlugExample do
+        import Plug.Conn
+        #{call}
+      end
+
+      {Readme.Router, Readme.PlugExample}
+      """)
+
+    assert router.call(Plug.Test.conn(:get, "/orders/1"), []).resp_body == "order"
+    assert plug.call(Plug.Test.conn(:get, "/health"), []).resp_body == "ok"
+
+    for route <- ["/orders/:id", "/health"] do
+      assert ~s(http_request_duration_seconds_count{method="GET",route="#{route}",status="200"} 1) in samples()
+    end
+  end
+
   test "every example is valid Elixir" do
     for code <- blocks(@readme), do: assert(Code.string_to_quoted!(code))
   end

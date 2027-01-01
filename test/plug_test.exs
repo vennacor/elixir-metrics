@@ -325,6 +325,15 @@ defmodule VennacorMetrics.RequestTest do
     %{instance: instance}
   end
 
+  test "reports a missing instance and still runs the responder" do
+    assert Instances.logged(fn ->
+             result =
+               Request.measure(conn(:get, "/"), [instance: :missing], &send_resp(&1, 201, "ok"))
+
+             assert %{status: 201, resp_body: "ok"} = result
+           end) == ["metrics were recorded while VennacorMetrics was not running"]
+  end
+
   test "records fixed routes and excludes scrapes and paths", %{instance: instance} do
     for id <- [1, 2] do
       Request.measure(

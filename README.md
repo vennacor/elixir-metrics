@@ -371,20 +371,23 @@ does not measure websocket work or channels; see Phoenix LiveView below for call
 
 ## Plain Plug requests
 
-Enable `http_requests` on an instance, then wrap the responder explicitly:
+Start `{VennacorMetrics, http_requests: true}` under your supervisor.
+In a `Plug.Router` handler, wrap the responder with its route template.
 
 ```elixir
-# In a Plug.Router matched handler:
 get "/orders/:id" do
-  VennacorMetrics.Request.measure(conn, [instance: ShopMetrics, route: "/orders/:id"], fn conn ->
+  VennacorMetrics.Request.measure(conn, [route: "/orders/:id"], fn conn ->
     send_resp(conn, 200, "order")
   end)
 end
+```
 
-# In a plain call/2, choose a fixed template from your own routing:
-def call(conn, instance) do
+In a plain Plug, choose a fixed template from your own routing.
+
+```elixir
+def call(conn, _opts) do
   route = if conn.path_info == ["health"], do: "/health", else: "unmatched"
-  VennacorMetrics.Request.measure(conn, [instance: instance, route: route], fn conn ->
+  VennacorMetrics.Request.measure(conn, [route: route], fn conn ->
     send_resp(conn, 200, "ok")
   end)
 end

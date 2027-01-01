@@ -9,6 +9,7 @@ if Code.ensure_loaded?(Plug.Conn) do
       start = System.monotonic_time()
       instance = Keyword.get(options, :instance, VennacorMetrics)
       config = Instance.config(instance)
+      if is_nil(config), do: VennacorMetrics.not_running()
       clear(instance)
       Process.delete({Http, instance})
 
