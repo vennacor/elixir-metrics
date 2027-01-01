@@ -225,6 +225,30 @@ defmodule VennacorMetrics.EctoTest do
     refute Process.get({Ecto, instance})
   end
 
+  test "replacing an unfinished request drops its unfinished jobs" do
+    instance = Instances.start(ecto: @options)
+    conn = %{method: "GET", status: 200, private: %{}, request_path: "/nested"}
+
+    operation(instance, :outer, fn ->
+      for _ <- 1..3 do
+        :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+        job_event(:start, "Abandoned")
+        query(:one, %{})
+      end
+
+      :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+      :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
+      query(:one, %{})
+    end)
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1\n)
+    assert text =~ ~s(db_queries_sum{scope="request",name="unmatched"} 0\n)
+    assert text =~ ~s(db_queries_sum{scope="callback",name="outer"} 1\n)
+    refute text =~ "Abandoned"
+    refute Process.get({Ecto, instance})
+  end
+
   test "nested jobs without insert spans preserve live parents" do
     instance = Instances.start(ecto: @options)
     job_event(:start, "Outer")

@@ -102,10 +102,16 @@ defmodule VennacorMetrics.Ecto do
 
   @doc false
   def open_request(instance, owner) do
+    frames = Enum.reject(frames(instance, owner), &match?({{:closed_request, _}, _, _}, &1))
+
     rest =
-      Enum.reject(frames(instance, owner), fn {key, _, _} ->
-        key == :request or match?({:closed_request, _}, key)
-      end)
+      case Enum.split_while(frames, &(elem(&1, 0) != :request)) do
+        {nested, [_request | parents]} ->
+          Enum.reject(nested, &match?({{:job, nil, _}, _, _}, &1)) ++ parents
+
+        {_, []} ->
+          frames
+      end
 
     Process.put({__MODULE__, instance}, {owner, [{:request, 0, %{}} | rest]})
   end
