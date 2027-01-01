@@ -7,6 +7,7 @@ defmodule VennacorMetrics.Instance do
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
+  alias VennacorMetrics.LiveView
   alias VennacorMetrics.Local
   alias VennacorMetrics.Shared.Buffer
   alias VennacorMetrics.Shared.Sender
@@ -43,6 +44,7 @@ defmodule VennacorMetrics.Instance do
       if config.ecto, do: Ecto.attach(instance, config.ecto.prefixes, config.owner)
       if config.http_requests || config.ecto, do: Http.attach(config)
       if config.jobs || config.ecto, do: Jobs.attach(config)
+      if config.live_view, do: LiveView.attach(instance, config.live_view)
       {:ok, {instance, %{}}}
     else
       :taken ->

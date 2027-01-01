@@ -39,6 +39,11 @@ defmodule VennacorMetrics.PhoenixApp do
       raise "proof"
     end
 
+    def dozen(conn, _params), do: send_resp(conn, 200, ["hello", [" world", "!"]])
+    def empty(conn, _params), do: send_resp(conn, 204, "")
+    def server_error(conn, _params), do: send_resp(conn, 500, "oops")
+    def timeout(_conn, _params), do: raise(Plug.TimeoutError)
+    def exit_timeout(_conn, _params), do: exit({:timeout, :call})
     def error(_conn, _params), do: raise("secret")
     def bad_request(_conn, _params), do: raise(Plug.BadRequestError)
     def exit(_conn, _params), do: exit("secret")
@@ -104,6 +109,11 @@ defmodule VennacorMetrics.PhoenixApp do
     put("/users/:id", Controller, :ok)
     get("/database", Controller, :database)
     get("/database-late", Controller, :database_late)
+    get("/dozen/:id", Controller, :dozen)
+    get("/empty", Controller, :empty)
+    get("/server-error", Controller, :server_error)
+    get("/timeout", Controller, :timeout)
+    get("/exit-timeout", Controller, :exit_timeout)
     get("/error", Controller, :error)
     get("/broken-page", Controller, :error)
     get("/bad-request", Controller, :bad_request)
@@ -129,6 +139,7 @@ defmodule VennacorMetrics.PhoenixApp do
       get("/:id", Controller, :ok)
     end
 
+    defp refuse(%{request_path: "/closed/error"}, _options), do: raise("secret")
     defp refuse(conn, _options), do: conn |> Plug.Conn.send_resp(403, "") |> Plug.Conn.halt()
   end
 

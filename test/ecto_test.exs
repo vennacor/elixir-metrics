@@ -343,7 +343,12 @@ defmodule VennacorMetrics.EctoIntegrationTest do
 
   for adapter <- [Bandit.PhoenixAdapter, Phoenix.Endpoint.Cowboy2Adapter] do
     test "#{inspect(adapter)} accounts for the Phoenix request window" do
-      instance = Instances.start(ecto: [prefixes: [[:first_ecto]]])
+      http_options =
+        if unquote(adapter) == Bandit.PhoenixAdapter,
+          do: [response_size: true, outcomes: true],
+          else: false
+
+      instance = Instances.start(ecto: [prefixes: [[:first_ecto]]], http_requests: http_options)
 
       options =
         Keyword.put(
@@ -380,6 +385,15 @@ defmodule VennacorMetrics.EctoIntegrationTest do
         text = VennacorMetrics.render(instance)
         assert text =~ ~s(db_queries_count{scope="request",name="#{route}"} #{count}\n)
         assert text =~ ~s(db_queries_sum{scope="request",name="#{route}"} #{count}\n)
+
+        if http_options && path == "/database" do
+          labels = ~s(method="GET",route="/database",status="200")
+          assert text =~ ~s(http_request_duration_seconds_count{#{labels}} 1\n)
+          assert text =~ ~s(http_response_size_bytes_sum{#{labels}} 2\n)
+
+          assert text =~
+                   ~s(http_request_outcomes_total{method="GET",route="/database",status_class="2xx",outcome="response"} 1\n)
+        end
       end
     end
   end

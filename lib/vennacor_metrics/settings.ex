@@ -6,6 +6,7 @@ defmodule VennacorMetrics.Settings do
   alias VennacorMetrics.Ecto
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
+  alias VennacorMetrics.LiveView
   alias VennacorMetrics.Metric
   alias VennacorMetrics.QueueSizes
   alias VennacorMetrics.Shared
@@ -27,6 +28,7 @@ defmodule VennacorMetrics.Settings do
     :browser,
     :jobs,
     :ecto,
+    :live_view,
     :diagnostics,
     :samplers,
     :queue_sizes,
@@ -62,6 +64,7 @@ defmodule VennacorMetrics.Settings do
     ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
+    http_definitions = if http_requests, do: Http.definitions(http_requests), else: []
 
     browser = Keyword.get(options, :browser, [])
 
@@ -74,8 +77,10 @@ defmodule VennacorMetrics.Settings do
     jobs = Keyword.get(options, :jobs, false)
     ensure(is_boolean(jobs), "jobs must be true or false")
 
+    live_view = live_view(Keyword.get(options, :live_view, false))
+
     subscriptions =
-      if(http_requests, do: Http.subscriptions(), else: []) ++
+      Http.subscriptions(http_definitions) ++
         if(jobs, do: Jobs.subscriptions(), else: [])
 
     telemetry =
@@ -145,10 +150,11 @@ defmodule VennacorMetrics.Settings do
     ecto = Ecto.settings(Keyword.get(options, :ecto))
 
     built_in =
-      if(http_requests, do: [Http.definition()], else: []) ++
+      http_definitions ++
         if(browser != [], do: VennacorMetrics.Browser.definitions(), else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
         if(ecto, do: Ecto.definitions(), else: []) ++
+        if(live_view, do: LiveView.definitions(), else: []) ++
         if(diagnostics, do: [], else: queues)
 
     metrics = metrics(options, built_in, shared, Definitions.convert(telemetry))
@@ -203,6 +209,7 @@ defmodule VennacorMetrics.Settings do
       browser: browser,
       jobs: jobs,
       ecto: ecto,
+      live_view: live_view,
       queue_sizes: queue_sizes,
       listener: Keyword.get(options, :listener, false),
       metrics: metrics,
@@ -213,19 +220,55 @@ defmodule VennacorMetrics.Settings do
   end
 
   defp http_requests(false), do: nil
-  defp http_requests(true), do: []
+  defp http_requests(true), do: http_requests(except: [])
 
-  defp http_requests(except: paths) do
+  defp http_requests(options) do
+    ensure(
+      Keyword.keyword?(options) and options != [],
+      "http_requests must be true, false or a nonempty keyword list"
+    )
+
+    check_known(
+      options,
+      [:except, :outcomes, :response_size, :buckets],
+      "http_requests: unknown option"
+    )
+
+    ensure(length(options) == map_size(Map.new(options)), "http_requests: duplicate option")
+
+    for flag <- [:outcomes, :response_size] do
+      ensure(
+        is_boolean(Keyword.get(options, flag, false)),
+        "http_requests: #{flag} must be true or false"
+      )
+    end
+
+    paths = Keyword.get(options, :except, [])
+
     ensure(
       proper_list?(paths) and Enum.all?(paths, &match?("/" <> _, &1)),
       "http_requests: except must be a list of paths that start with a slash"
     )
 
-    paths
+    Map.new(options) |> Map.put(:except, paths)
   end
 
-  defp http_requests(_other),
-    do: invalid("http_requests must be true, false or [except: [path]]")
+  defp live_view(false), do: nil
+  defp live_view(true), do: []
+
+  defp live_view(options) do
+    ensure(Keyword.keyword?(options), "live_view must be true, false or [actions: [name]]")
+    check_known(options, [:actions], "live_view: unknown option")
+    actions = Keyword.get(options, :actions, [])
+
+    ensure(
+      proper_list?(actions) and
+        Enum.all?(actions, &(is_binary(&1) and &1 != "" and String.valid?(&1))),
+      "live_view: actions must be a list of nonempty strings"
+    )
+
+    Enum.uniq(actions)
+  end
 
   defp connections(settings) do
     settings =

@@ -287,8 +287,85 @@ other paths, give them in full:
 {VennacorMetrics, namespace: "mailer", http_requests: [except: ["/health"]]}
 ```
 
-The first page load of a LiveView is an HTTP request and is measured. What happens after it over the
-websocket is not, and neither are channels.
+You can choose the duration buckets in seconds and enable two more local metrics independently.
+All three use the same path exclusions and route templates. None needs Redis.
+
+```elixir
+{VennacorMetrics,
+ namespace: "mailer",
+ http_requests: [
+   except: ["/health"],
+   buckets: [0.05, 0.1, 0.25, 0.5, 1, 3],
+   response_size: true,
+   outcomes: true
+ ]}
+```
+
+- `buckets` replaces the entire duration list. Give finite, strictly increasing boundaries.
+  The library adds `+Inf`. Keep the same boundaries across instances when combining histograms.
+- `mailer_http_response_size_bytes` uses the duration labels and its own byte buckets. It counts
+  the prepared body before adapter compression, without headers or framing. HEAD and bodyless
+  responses such as 204 and 304 count as zero. For files and streams it uses a single valid
+  Content-Length if present. It never reads a file or buffers chunks to find a length.
+  Without a known size or a response-start event, it records no size.
+- `mailer_http_request_outcomes_total` counts each request once with `method`, `route`,
+  `status_class` (1xx through 5xx, empty if unknown) and `outcome`. An ordinary answer,
+  including an unmatched 404 or a sent 500, counts as `response` even if the app later raises.
+  Failures before dispatch count as `pre_route_error`, and failures after dispatch as `error`,
+  even when Phoenix renders an error page. Only explicit timeout reasons count as `timeout`,
+  including `Plug.TimeoutError`, Bandit request timeout errors and `:timeout` or
+  `{:timeout, details}` exits.
+
+Bandit and Cowboy can only report what reaches Plug and Phoenix. A disconnected client or
+a stalled upload may leave no terminal event and therefore no outcome. Phoenix sometimes
+reports only the error and its intended status, with no observable response body. For a
+router pipeline that raises without a dispatch exception, classification relies on the
+error assigns Phoenix puts on the rendered page.
+
+To roll back, remove `buckets`, `response_size` and `outcomes`, keeping any `except` list,
+or return to `http_requests: true` if there are no exclusions. Remove any `local_limits` entries for the
+disabled metrics. Restart the app to restore
+the original duration buckets and stop exporting the two extra metrics.
+
+
+The first page load of a LiveView is an HTTP request and is measured. The `http_requests` group
+does not measure websocket work or channels; see Phoenix LiveView below for callback metrics.
+
+## Phoenix LiveView
+
+Enable local callback metrics and name the events whose actions may be exported:
+
+```elixir
+{VennacorMetrics, live_view: [actions: ["save", "delete"]]}
+```
+
+Add `use VennacorMetrics.LiveView` after `use Phoenix.LiveView` in each view to
+measure its defined `mount`, `handle_params`, `handle_event` and `render`
+callbacks. The local metrics are:
+
+| Metric | Labels |
+| --- | --- |
+| `live_view_callback_duration_seconds` | `view`, `phase`, `callback`, `action`, `outcome` |
+| `live_view_join_attempts_total` | `view`, `kind`, `outcome` |
+
+Unknown event names become `other`; parameters and socket IDs are not labels. If `local_limits` restricts the `action` label, include `""` for
+callbacks other than events. Disable the setting or remove the `use` to stop recording. Restart
+the instance to remove its handlers.
+
+The histogram measures callback entry to return or exception, separately for
+static and connected work. HEEx normally evaluates template expressions after
+`render/1` returns, so their time and later failures are excluded. This is not
+full rendering or navigation readiness. Component callbacks and views using
+`render_with/2` are not measured by the view wrapper. A killed process cannot
+report its unfinished callback. Wrapped callbacks can appear as overridable
+functions in stack traces.
+
+When the host can confirm the outcome of an attempt, it may call
+`VennacorMetrics.LiveView.join_attempt(MyView, :join, :success)` or use
+`:reconnect` and `:failure` as appropriate. Call once per confirmed outcome.
+A connected mount does not establish a join or reconnect; unobserved browser
+recovery and attempts produce no samples. Measure browser readiness separately.
+These local metrics do not require Redis or a LiveView dependency in non-web apps.
 
 ## Browser readiness and recovery
 
