@@ -793,6 +793,8 @@ defmodule VennacorMetrics.LocalTest do
     end
 
     test "keeps the app's metrics through start, stop and start again", %{registry: registry} do
+      :prometheus_registry.register_collector(registry, :prometheus_vm_system_info_collector)
+
       options = [
         registry: registry,
         metrics: [counter(:jobs_total, "")],
@@ -804,12 +806,20 @@ defmodule VennacorMetrics.LocalTest do
         {:ok, supervisor} = VennacorMetrics.start_link(options)
         VennacorMetrics.inc(:jobs_total)
 
-        assert "own_total 3" in lines()
-        assert "jobs_total 1" in lines()
-        assert VennacorMetrics.render() =~ "erlang_vm_memory"
+        for _ <- 1..2 do
+          text = VennacorMetrics.render()
+          assert Regex.scan(~r/^own_total .+$/m, text) == [["own_total 3"]]
+          assert Regex.scan(~r/^jobs_total .+$/m, text) == [["jobs_total 1"]]
+          assert [_] = Regex.scan(~r/^erlang_vm_processes [0-9]+$/m, text)
+          assert text =~ "erlang_vm_memory_bytes"
+        end
 
         :ok = Supervisor.stop(supervisor)
-        assert lines(:prometheus_text_format.format(registry)) == ["own_total 3"]
+        text = :prometheus_text_format.format(registry)
+        assert "own_total 3" in lines(text)
+        assert [_] = Regex.scan(~r/^erlang_vm_processes [0-9]+$/m, text)
+        refute text =~ "jobs_total"
+        refute text =~ "erlang_vm_memory_bytes"
       end
     end
 
@@ -864,6 +874,8 @@ defmodule VennacorMetrics.LocalTest do
       for name <- [:a_count, :b_bucket, :c_sum],
           do: :prometheus_gauge.declare([name: name] ++ own)
 
+      :prometheus_gauge.set(registry, :a_count, [], 7)
+
       for {metric, name} <- [
             {gauge(:h_bucket, ""), "h_bucket"},
             {gauge(:h_count, ""), "h_count"},
@@ -877,6 +889,8 @@ defmodule VennacorMetrics.LocalTest do
         assert VennacorMetrics.start_link(registry: registry, metrics: [metric]) ==
                  {:error, "metric [#{name}] is already in the registry"}
       end
+
+      assert "a_count 7" in lines(:prometheus_text_format.format(registry))
 
       metrics = [gauge(:s_bucket, ""), gauge(:h_other, ""), gauge(:a, "")]
       assert {:ok, supervisor} = VennacorMetrics.start_link(registry: registry, metrics: metrics)

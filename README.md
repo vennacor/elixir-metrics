@@ -918,19 +918,77 @@ memory allocators are left out, because they are about 300 KB in each scrape.
 
 ## An existing registry
 
-If your app already has `prometheus` metrics, give the name of their registry, so one scrape has
-both. This is the default one:
+Keep one private scrape endpoint. Save a scrape after a known request before
+changing it. Check the same counters twice afterwards, with no traffic in
+between. Exclude the scrape route from request measurements.
+
+### Sharing a `prometheus` registry
+
+If the app already renders `:prometheus_text_format.format(:default)`, keep
+that handler and add this child after the app registers its metrics. Substitute
+the registry name if the app uses another one.
 
 ```elixir
-{VennacorMetrics, namespace: "mailer", registry: :default, metrics: Mailer.Metrics.all()}
+{VennacorMetrics,
+ registry: :default,
+ vm_metrics: true,
+ metrics: [VennacorMetrics.Definition.counter(:jobs_total, "Jobs")]}
 ```
 
-The start fails if the registry already has a metric with the name of one of yours, or of one that
-`vm_metrics` adds. The `_bucket`, `_count` and `_sum` series of histograms and summaries count as
-names too. Those names must also stay free later. If other code takes one while the library restarts
-after a crash, the restart fails too, and the failure reaches your app's supervisor.
+After `VennacorMetrics.inc(:jobs_total)`, the original handler includes
+`jobs_total 1`. `VennacorMetrics.render()` reads the same registry. Use either
+render once. Existing VM collectors stay in place and the child adds missing
+ones. Check for one sample named exactly `erlang_vm_processes`.
 
-With `vm_metrics`, a registry that already has the Erlang VM metrics keeps its own.
+Compare exported names including namespaces. A histogram named `wait` also
+owns `wait_bucket`, `wait_count` and `wait_sum`. A summary owns the last two.
+An existing `wait_count` blocks a new histogram named `wait`, and vice versa,
+even with different labels. Startup fails on a conflict with a visible family.
+Keep those names free later too. If another collector takes one while the
+child restarts, the failure reaches the supervisor. To roll back, stop adding
+observations and remove the child. The original handler still serves the
+app's counters and collectors.
+
+### A separate TelemetryMetricsPrometheus.Core reporter
+
+Core keeps its own tables. Keep the existing Core child and its definitions.
+Add the child above **without** `registry:` or `vm_metrics:` when Core already
+reports VM metrics. This gives the new metrics their own registry. The
+`:default` registry can already contain VM collectors even with `vm_metrics`
+off. If Core measures HTTP, leave `http_requests` off and avoid registering
+the same Telemetry events again. Different names can still count one request
+twice.
+
+In the existing handler, take one snapshot from each reporter. The
+[executable example](https://github.com/vennacor/elixir-metrics/blob/main/test/fixtures/core_coexistence.exs)
+defines `Scrape` for its specific metrics. Run it from the checkout with
+`elixir test/fixtures/core_coexistence.exs`. Only the example installs Core.
+
+```elixir
+legacy = TelemetryMetricsPrometheus.Core.scrape()
+case Scrape.combine(legacy, VennacorMetrics.render(), core_definitions) do
+  {:ok, body, _samples} -> body
+  :conflict -> legacy
+end
+```
+
+Reserve Core's exported names before enabling the combined response, including
+definitions that have yet to receive an event. Check both snapshots on every
+scrape. Reject overlapping families and their suffixes, repeated HELP or TYPE
+lines and duplicate samples with the same labels in any order. On conflict,
+report it and serve Core alone until you rename the new metric. The example
+accepts only its simple labels and nonnegative decimal values, Core counters,
+distributions and last values. Use a Prometheus text parser for other inputs.
+Keep scrapes serial and skip a second listener or Plug.
+
+Use separate children under a `:one_for_one` supervisor and `start_async: false`
+on Core so handlers are ready before the next event. A graceful Core restart
+resets its counters. One new request should count once and `jobs_total` should
+keep its value. A forced kill can leave Core 1.2.1 handlers attached and
+double-count events after restart. Restart the VM in that case. To roll back,
+restore the Core-only handler before removing the new child. Core retains its
+observations while it stays running. A VM restart resets both sets of local
+counters.
 
 ## Testing
 
