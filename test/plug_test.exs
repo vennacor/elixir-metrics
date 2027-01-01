@@ -403,6 +403,43 @@ defmodule VennacorMetrics.RequestTest do
     assert VennacorMetrics.render(instance) =~ ~s(route="/orders/:id",status="200"} 1)
   end
 
+  @tag :capture_log
+  test "Bandit halt, failure and scrape preserve their outcomes", %{instance: instance} do
+    plug = fn conn, _ ->
+      Request.measure(conn, [instance: instance], fn conn ->
+        case conn.request_path do
+          "/halt" ->
+            conn |> send_resp(403, "") |> halt()
+
+          "/error" ->
+            raise Plug.BadRequestError
+
+          "/metrics" ->
+            VennacorMetrics.Plug.call(conn, VennacorMetrics.Plug.init(instance: instance))
+        end
+      end)
+    end
+
+    server =
+      start_supervised!({Bandit, plug: plug, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    url = "http://127.0.0.1:#{port}"
+    assert Req.get!(url <> "/halt", retry: false).status == 403
+    assert Req.get!(url <> "/error", retry: false).status == 400
+    assert Req.get!(url <> "/metrics", retry: false).status == 200
+    text = VennacorMetrics.render(instance)
+
+    counts =
+      Regex.scan(~r/^http_request_duration_seconds_count\{[^}]+\} \d+$/m, text) |> List.flatten()
+
+    assert Enum.sort(counts) ==
+             Enum.sort([
+               ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="403"} 1),
+               ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="400"} 1)
+             ])
+  end
+
   test "Phoenix start supersedes the wrapper", %{instance: instance} do
     Request.measure(conn(:get, "/nested"), [instance: instance, route: "/outer"], fn conn ->
       :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
