@@ -3,6 +3,7 @@ defmodule VennacorMetrics.Settings do
 
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Diagnostics
+  alias VennacorMetrics.Ecto
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
   alias VennacorMetrics.LiveView
@@ -26,6 +27,7 @@ defmodule VennacorMetrics.Settings do
     :http_requests,
     :browser,
     :jobs,
+    :ecto,
     :live_view,
     :diagnostics,
     :samplers,
@@ -145,10 +147,13 @@ defmodule VennacorMetrics.Settings do
          end)}
       end)
 
+    ecto = Ecto.settings(Keyword.get(options, :ecto))
+
     built_in =
       http_definitions ++
         if(browser != [], do: VennacorMetrics.Browser.definitions(), else: []) ++
         if(jobs, do: Jobs.definitions(), else: []) ++
+        if(ecto, do: Ecto.definitions(), else: []) ++
         if(live_view, do: LiveView.definitions(), else: []) ++
         if(diagnostics, do: [], else: queues)
 
@@ -203,6 +208,7 @@ defmodule VennacorMetrics.Settings do
       http_requests: http_requests,
       browser: browser,
       jobs: jobs,
+      ecto: ecto,
       live_view: live_view,
       queue_sizes: queue_sizes,
       listener: Keyword.get(options, :listener, false),

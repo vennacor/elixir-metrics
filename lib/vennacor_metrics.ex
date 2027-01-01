@@ -41,6 +41,7 @@ defmodule VennacorMetrics do
       duration in seconds, `response_size: true` for body bytes and `outcomes: true` for counts.
     * `:browser` - a list of page names enables local browser metrics for the ingestion Plug.
     * `:jobs` - `true` measures the jobs of Oban.
+    * `:ecto` - repo telemetry `:prefixes` and optional names in `:callbacks`. See `VennacorMetrics.Ecto`.
     * `:live_view` - opt-in callback metrics with an action allowlist.
     * `:diagnostics` - enable local collection health and lost write counts.
     * `:samplers` - named lists of gauges for `sample/2`.

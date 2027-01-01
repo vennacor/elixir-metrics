@@ -3,6 +3,7 @@ defmodule VennacorMetrics.Instance do
   use GenServer
 
   alias VennacorMetrics.Diagnostics
+  alias VennacorMetrics.Ecto
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
@@ -40,8 +41,9 @@ defmodule VennacorMetrics.Instance do
       :persistent_term.put({__MODULE__, instance}, config)
       Local.register(registry, metrics, collectors)
       Telemetry.Definitions.attach(instance, config.telemetry)
-      if config.http_requests, do: Http.attach(instance, config.http_requests)
-      if config.jobs, do: Jobs.attach(instance)
+      if config.ecto, do: Ecto.attach(instance, config.ecto.prefixes, config.owner)
+      if config.http_requests || config.ecto, do: Http.attach(config)
+      if config.jobs || config.ecto, do: Jobs.attach(config)
       if config.live_view, do: LiveView.attach(instance, config.live_view)
       {:ok, {instance, %{}}}
     else

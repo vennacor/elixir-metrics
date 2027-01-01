@@ -4,6 +4,7 @@
 
 - Add opt-in LiveView callback metrics and explicit join attempt recording.
 - Opt-in browser readiness and recovery metrics with a packaged ES module and ingestion Plug.
+- Optional per-operation Ecto query counts, rows and timing histograms.
 - Optional series caps and label value allowlists for local metrics.
 - Local counters, gauges and histograms.
 - Default labels, default buckets, and `time` for timing a function.

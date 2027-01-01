@@ -1,12 +1,16 @@
 defmodule VennacorMetrics.Jobs do
   @moduledoc false
 
+  alias VennacorMetrics.Ecto
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Telemetry
 
   @duration "queue_job_duration_seconds"
   @wait "queue_job_wait_seconds"
   @events [[:oban, :job, :stop], [:oban, :job, :exception]]
+  @insert_events for operation <- [:insert_job, :insert_all_jobs],
+                     event <- [:start, :stop, :exception],
+                     do: [:oban, :engine, operation, event]
   @statuses %{
     success: "processed",
     failure: "released",
@@ -31,22 +35,82 @@ defmodule VennacorMetrics.Jobs do
     ]
   end
 
-  @spec attach(atom()) :: :ok
-  def attach(instance) do
+  @spec attach(map()) :: :ok
+  def attach(%{instance: instance} = config) do
+    config = %{
+      instance: instance,
+      owner: config.owner,
+      ecto: config.ecto != nil,
+      jobs: config.jobs
+    }
+
+    events =
+      if config.ecto, do: [[:oban, :job, :start] | @events] ++ @insert_events, else: @events
+
     Telemetry.attach(
       instance,
       :jobs,
-      @events,
+      events,
       "a job was not recorded",
-      fn [:oban, :job, event], measurements, %{conf: conf, job: job, state: state} ->
-        labels = [connection: connection(conf.name), queue: job.queue, job_class: job.worker]
-        status = status(event, state)
-        observe(instance, @duration, measurements.duration, [status: status] ++ labels)
+      fn
+        [:oban, :job, event], measurements, metadata ->
+          handle(event, measurements, metadata, config)
 
-        if job.attempt == 1 and job.meta["snoozed"] in [nil, 0],
-          do: observe(instance, @wait, max(measurements.queue_time, 0), labels)
+        [:oban, :engine, _, event], _, %{telemetry_span_context: span} ->
+          insert(event, span, config)
       end
     )
+  end
+
+  defp insert(:start, span, config) do
+    Process.put({__MODULE__, config.instance}, {config.owner, [span | inserts(config)]})
+  end
+
+  defp insert(_event, span, config) do
+    key = {__MODULE__, config.instance}
+
+    case inserts(config) do
+      [^span | rest] ->
+        if rest == [], do: Process.delete(key), else: Process.put(key, {config.owner, rest})
+        Ecto.discard_job(config.instance, config.owner, span)
+
+      _ ->
+        :ok
+    end
+  end
+
+  defp inserts(config) do
+    case Process.get({__MODULE__, config.instance}) do
+      {owner, spans} when owner == config.owner -> spans
+      _ -> []
+    end
+  end
+
+  defp handle(:start, _, metadata, config) do
+    Ecto.open(config.instance, config.owner, job_key(metadata, config), false)
+  end
+
+  defp handle(event, measurements, %{conf: conf, job: job} = metadata, config) do
+    instance = config.instance
+
+    if config.ecto do
+      scope = Ecto.take(instance, job_key(metadata, config))
+      Ecto.record(instance, scope, :job, job.worker)
+    end
+
+    if config.jobs do
+      labels = [connection: connection(conf.name), queue: job.queue, job_class: job.worker]
+      status = status(event, metadata.state)
+      observe(instance, @duration, measurements.duration, [status: status] ++ labels)
+
+      if job.attempt == 1 and job.meta["snoozed"] in [nil, 0],
+        do: observe(instance, @wait, max(measurements.queue_time, 0), labels)
+    end
+  end
+
+  defp job_key(%{conf: conf, job: job}, config) do
+    {:job, List.first(inserts(config)),
+     {conf.name, Map.get(job, :id), job.attempt, job.worker, Map.get(job, :attempted_at)}}
   end
 
   @spec connection(term()) :: String.t()

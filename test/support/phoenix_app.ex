@@ -10,10 +10,35 @@ defmodule VennacorMetrics.PhoenixApp do
     end
   end
 
+  defmodule DatabaseFixture do
+    def query(conn, marker) do
+      if repo = conn.private.phoenix_endpoint.config(:database_repo) do
+        Ecto.Adapters.SQL.query!(repo, "SELECT 1", [],
+          log: false,
+          telemetry_options: [database_marker: marker]
+        )
+      end
+    end
+  end
+
   defmodule Controller do
+    alias VennacorMetrics.PhoenixApp.DatabaseFixture
     use Phoenix.Controller, formats: [:json]
 
     def ok(conn, _params), do: text(conn, "ok")
+
+    def database(conn, _params) do
+      DatabaseFixture.query(conn, :before)
+      conn = text(conn, "ok")
+      DatabaseFixture.query(conn, :after)
+      conn
+    end
+
+    def database_late(conn, params) do
+      database(conn, params)
+      raise "proof"
+    end
+
     def dozen(conn, _params), do: send_resp(conn, 200, ["hello", [" world", "!"]])
     def empty(conn, _params), do: send_resp(conn, 204, "")
     def server_error(conn, _params), do: send_resp(conn, 500, "oops")
@@ -82,6 +107,8 @@ defmodule VennacorMetrics.PhoenixApp do
 
     get("/users/:id", Controller, :ok)
     put("/users/:id", Controller, :ok)
+    get("/database", Controller, :database)
+    get("/database-late", Controller, :database_late)
     get("/dozen/:id", Controller, :dozen)
     get("/empty", Controller, :empty)
     get("/server-error", Controller, :server_error)
@@ -118,7 +145,11 @@ defmodule VennacorMetrics.PhoenixApp do
 
   defmodule ErrorJSON do
     def render(_template, %{conn: %{request_path: "/broken-page"}}), do: raise("secret")
-    def render(template, _assigns), do: %{error: template}
+
+    def render(template, %{conn: conn}) do
+      VennacorMetrics.PhoenixApp.DatabaseFixture.query(conn, :error_page)
+      %{error: template}
+    end
   end
 
   defmodule Over do
@@ -154,6 +185,11 @@ defmodule VennacorMetrics.PhoenixApp do
 
     defp halt_early(%{request_path: "/halted"} = conn, _options),
       do: conn |> send_resp(401, "") |> halt()
+
+    defp halt_early(%{request_path: "/database-halt"} = conn, _options) do
+      VennacorMetrics.PhoenixApp.DatabaseFixture.query(conn, :before)
+      conn |> send_resp(401, "") |> halt()
+    end
 
     defp halt_early(%{request_path: "/forbidden"}, _options),
       do: raise(Refused, status: :forbidden)

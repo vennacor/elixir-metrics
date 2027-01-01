@@ -4,6 +4,7 @@ defmodule VennacorMetrics.Http do
   @compile {:no_warn_undefined, [Plug.Conn, Plug.Conn.Status]}
 
   alias VennacorMetrics.Definition
+  alias VennacorMetrics.Ecto
   alias VennacorMetrics.Telemetry
 
   @name "http_request_duration_seconds"
@@ -64,10 +65,17 @@ defmodule VennacorMetrics.Http do
     Enum.reject([duration, size, outcomes], &is_nil/1)
   end
 
-  @spec attach(atom(), map()) :: :ok
-  def attach(instance, options) do
+  @spec attach(map()) :: :ok
+  def attach(%{instance: instance} = config) do
+    config = %{
+      instance: instance,
+      owner: config.owner,
+      ecto: config.ecto != nil,
+      http_requests: config.http_requests
+    }
+
     events =
-      if options[:outcomes],
+      if config.http_requests[:outcomes],
         do: [[:phoenix, :router_dispatch, :exception] | @events],
         else: @events
 
@@ -76,11 +84,13 @@ defmodule VennacorMetrics.Http do
       :http_requests,
       events,
       "an HTTP request was not recorded",
-      fn event, _measurements, metadata -> handle(event, metadata, instance, options) end
+      fn event, _measurements, metadata -> handle(event, metadata, config) end
     )
   end
 
-  defp handle([:phoenix, :endpoint, :start], %{conn: conn}, instance, _options) do
+  defp handle([:phoenix, :endpoint, :start], %{conn: conn}, %{instance: instance} = config) do
+    if config.ecto, do: Ecto.open_request(instance, config.owner)
+
     request = %{
       start: System.monotonic_time(),
       method: if(conn.method == "HEAD", do: "HEAD"),
@@ -92,7 +102,7 @@ defmodule VennacorMetrics.Http do
     Process.put({__MODULE__, instance}, request)
   end
 
-  defp handle([:phoenix, :router_dispatch, :start], metadata, instance, _options) do
+  defp handle([:phoenix, :router_dispatch, :start], metadata, %{instance: instance}) do
     if request = Process.get({__MODULE__, instance}) do
       route = join(request.route, metadata.route)
       method = request.method || metadata.conn.method
@@ -101,7 +111,7 @@ defmodule VennacorMetrics.Http do
     end
   end
 
-  defp handle([:phoenix, :router_dispatch, :exception], metadata, instance, _options) do
+  defp handle([:phoenix, :router_dispatch, :exception], metadata, %{instance: instance}) do
     key = {__MODULE__, instance}
 
     if request = Process.get(key) do
@@ -109,36 +119,44 @@ defmodule VennacorMetrics.Http do
     end
   end
 
-  defp handle([:phoenix, :endpoint, :stop], %{conn: conn}, instance, options),
-    do: finish(instance, conn, conn.status, options, :stop)
+  defp handle([:phoenix, :endpoint, :stop], %{conn: conn}, config),
+    do: finish(config, conn, fn -> conn.status end, :stop)
 
-  defp handle([:phoenix, :error_rendered], metadata, instance, options) do
-    status = metadata.status && Plug.Conn.Status.code(metadata.status)
-    finish(instance, metadata.conn, status, options, {:error, metadata[:reason]})
+  defp handle([:phoenix, :error_rendered], metadata, config) do
+    status = fn -> metadata.status && Plug.Conn.Status.code(metadata.status) end
+    finish(config, metadata.conn, status, {:error, metadata[:reason]})
   end
 
-  defp finish(instance, conn, status, options, terminal) do
+  defp finish(%{instance: instance, http_requests: options} = config, conn, status, terminal) do
     request = Process.delete({__MODULE__, instance})
+    scope = if config.ecto, do: Ecto.take(instance, :request)
+    except = if options, do: options.except, else: []
 
-    if request && !conn.private[:vennacor_metrics_scrape] &&
-         conn.request_path not in options.except do
-      seconds = VennacorMetrics.seconds_since(request.start)
-      method = method(request.method || conn.method)
+    if request && !conn.private[:vennacor_metrics_scrape] && conn.request_path not in except do
+      seconds = if options, do: VennacorMetrics.seconds_since(request.start)
       route = route(request)
-      labels = [method: method, route: route, status: status]
-      VennacorMetrics.record(instance, :observe, @name, seconds, labels, :report)
+      Ecto.record(instance, scope, :request, route)
 
-      if options[:outcomes] do
-        outcome = request.failure || outcome(terminal, conn, request)
-        class = if status in 100..599, do: "#{div(status, 100)}xx"
-        labels = [method: method, route: route, status_class: class, outcome: outcome]
-        VennacorMetrics.record(instance, :inc, @outcomes, 1, labels, :report)
-      end
+      if options,
+        do: observe(instance, options, conn, status.(), terminal, request, route, seconds)
+    end
+  end
 
-      if options[:response_size] && terminal == :stop do
-        if bytes = bytes(conn, method, status) do
-          VennacorMetrics.record(instance, :observe, @size, bytes, labels, :report)
-        end
+  defp observe(instance, options, conn, status, terminal, request, route, seconds) do
+    method = method(request.method || conn.method)
+    labels = [method: method, route: route, status: status]
+    VennacorMetrics.record(instance, :observe, @name, seconds, labels, :report)
+
+    if options[:outcomes] do
+      outcome = request.failure || outcome(terminal, conn, request)
+      class = if status in 100..599, do: "#{div(status, 100)}xx"
+      labels = [method: method, route: route, status_class: class, outcome: outcome]
+      VennacorMetrics.record(instance, :inc, @outcomes, 1, labels, :report)
+    end
+
+    if options[:response_size] && terminal == :stop do
+      if bytes = bytes(conn, method, status) do
+        VennacorMetrics.record(instance, :observe, @size, bytes, labels, :report)
       end
     end
   end
