@@ -1,5 +1,5 @@
 defmodule VennacorMetrics.PlugTest do
-  use ExUnit.Case
+  use ExUnit.Case, async: true
 
   import Plug.Conn
   import Plug.Test
