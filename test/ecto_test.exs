@@ -157,6 +157,44 @@ defmodule VennacorMetrics.EctoTest do
     assert text =~ ~s(db_queries_sum{scope="request",name="/second"} 3\n)
   end
 
+  test "a synchronous request preserves its enclosing callback" do
+    instance = Instances.start(ecto: @options)
+    conn = %{method: "GET", status: 200, private: %{}, request_path: "/nested"}
+
+    operation(instance, :outer, fn ->
+      query(:one, %{})
+      :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+      query(:one, %{})
+      :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
+      query(:one, %{})
+    end)
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1\n)
+    assert text =~ ~s(db_queries_sum{scope="request",name="unmatched"} 1\n)
+    assert text =~ ~s(db_queries_count{scope="callback",name="outer"} 1\n)
+    assert text =~ ~s(db_queries_sum{scope="callback",name="outer"} 2\n)
+    refute Process.get({Ecto, instance})
+  end
+
+  test "a synchronous request preserves its enclosing job" do
+    instance = Instances.start(ecto: @options)
+    conn = %{method: "GET", status: 200, private: %{}, request_path: "/nested"}
+
+    job_event(:start, "Outer")
+    query(:one, %{})
+    :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+    query(:one, %{})
+    :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
+    query(:one, %{})
+    job_event(:stop, "Outer")
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_sum{scope="request",name="unmatched"} 1\n)
+    assert text =~ ~s(db_queries_sum{scope="job",name="Outer"} 2\n)
+    refute Process.get({Ecto, instance})
+  end
+
   test "nested jobs without insert spans preserve live parents" do
     instance = Instances.start(ecto: @options)
     job_event(:start, "Outer")

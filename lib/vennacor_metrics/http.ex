@@ -45,7 +45,7 @@ defmodule VennacorMetrics.Http do
   end
 
   defp handle([:phoenix, :endpoint, :start], %{conn: conn}, %{instance: instance} = config) do
-    if config.ecto, do: Ecto.open(instance, config.owner, :request, true)
+    if config.ecto, do: Ecto.open_request(instance, config.owner)
 
     request = %{
       start: System.monotonic_time(),

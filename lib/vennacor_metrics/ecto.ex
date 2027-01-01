@@ -101,6 +101,12 @@ defmodule VennacorMetrics.Ecto do
   end
 
   @doc false
+  def open_request(instance, owner) do
+    rest = Enum.reject(frames(instance, owner), &(elem(&1, 0) == :request))
+    Process.put({__MODULE__, instance}, {owner, [{:request, 0, %{}} | rest]})
+  end
+
+  @doc false
   def discard_job(instance, owner, span) do
     remaining =
       Enum.reject(frames(instance, owner), fn {key, _, _} -> match?({:job, ^span, _}, key) end)
