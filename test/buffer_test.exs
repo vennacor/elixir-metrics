@@ -42,6 +42,48 @@ defmodule VennacorMetrics.BufferTest do
     totals
   end
 
+  test "counts rejected observations across retries without counting retained values" do
+    instance =
+      VennacorMetrics.Instances.start(
+        diagnostics: true,
+        metrics: [jobs()],
+        shared: [
+          url: "redis://localhost",
+          namespace: "app",
+          max_series_for: [jobs_total: 1],
+          send: false
+        ]
+      )
+
+    config = VennacorMetrics.Instance.config(instance)
+    start_supervised!({Buffer, fn -> config end})
+    inc(config, "one")
+    inc(config, "two")
+    inc(config, "one")
+    {:ok, totals} = take(config)
+    inc(config, "one")
+    Buffer.settle(instance, {:unsent, totals})
+    assert VennacorMetrics.render(instance) =~ ~s(reason="series_limit"} 1)
+    assert VennacorMetrics.render(instance) =~ ~s(reason="redis_unavailable"} 0)
+    send_round(config, :differs, fn -> inc(config, "one") end)
+    send_round(config, :limit)
+    inc(config, "one")
+    send_round(config, nil)
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(reason="schema_conflict"} 3)
+    assert text =~ ~s(reason="series_limit"} 2)
+    assert text =~ ~s(reason="redis_unavailable"} 1)
+    inc(%{config | id: make_ref()}, "old")
+    for _ <- 1..2, do: inc(config, "one")
+    {:ok, [_]} = take(config)
+    for _ <- 1..3, do: inc(config, "one")
+    :sys.get_state(Buffer.name(instance))
+    stop_supervised!(Buffer)
+    assert VennacorMetrics.render(instance) =~ ~s(reason="redis_unavailable"} 7)
+    inc(config, "gone")
+    assert VennacorMetrics.render(instance) =~ ~s(reason="redis_unavailable"} 8)
+  end
+
   defp held(config) do
     metric = :sys.get_state(Buffer.name(config.instance)).metrics["jobs_total"]
     {metric.series |> Map.keys() |> Enum.sort(), metric.accepted}
