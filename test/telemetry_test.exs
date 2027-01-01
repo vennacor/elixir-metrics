@@ -35,6 +35,39 @@ defmodule VennacorMetrics.TelemetryTest do
     message
   end
 
+  test "counts each failed callback independently of logging and survives reporter failure" do
+    definition =
+      last_value("shop.order.value", measurement: fn values -> Map.fetch!(values, :value) end)
+
+    instance = start([definition], diagnostics: true)
+
+    assert [_] =
+             logged(fn ->
+               send_event(%{})
+               send_event(%{})
+             end)
+
+    send_event(%{value: "bad"})
+    send_event(%{value: 4})
+    assert ~s(metrics_dropped_writes_total{reason="callback"} 2) in samples(instance)
+    assert ~s(metrics_dropped_writes_total{reason="invalid"} 1) in samples(instance)
+    assert "shop_order_value 4" in samples(instance)
+    %{table: table, owner: owner} = VennacorMetrics.Instance.config(instance)
+
+    :sys.replace_state(owner, fn state ->
+      :ets.delete(table)
+      state
+    end)
+
+    assert [_] =
+             logged(fn ->
+               send_event(%{})
+               send_event(%{})
+             end)
+
+    assert [_] = handlers(instance)
+  end
+
   describe "the kinds" do
     test "selected summaries observe converted durations with filters and tags" do
       definition =

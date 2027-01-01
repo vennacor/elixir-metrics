@@ -41,12 +41,15 @@ defmodule VennacorMetrics do
       duration in seconds, `response_size: true` for body bytes and `outcomes: true` for counts.
     * `:browser` - a list of page names enables local browser metrics for the ingestion Plug.
     * `:jobs` - `true` measures the jobs of Oban.
+    * `:diagnostics` - enable local collection health and lost write counts.
+    * `:samplers` - named lists of gauges for `sample/2`.
     * `:queue_sizes` - `[queues: [:mail]]` measures how many jobs are in these queues of Oban,
       and `oban: MyApp.Oban` names another instance. A list of such lists measures several.
     * `:listener` - private HTTP scrape settings `:ip`, `:port`, and optional `:path`.
       Disabled by default. See the README for the allowed addresses and required dependencies.
   """
 
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Instance
   alias VennacorMetrics.Listener
@@ -101,6 +104,10 @@ defmodule VennacorMetrics do
       end
     end
   end
+
+  @doc "Publishes a complete map of configured gauge values, keeping the last sample on failure."
+  @spec sample(atom(), (-> map() | :error)) :: :ok | :error
+  def sample(name, read), do: Diagnostics.sample(__MODULE__, name, read)
 
   @doc "Returns the private listener's bound address and port, failure reason, or `:disabled`."
   @spec listener_status(atom()) :: Listener.status()
@@ -224,18 +231,33 @@ defmodule VennacorMetrics do
          :ok <- keep(config, metric, operation, value, label_values) do
       :ok
     else
-      {:error, message} -> mistake(config, message, mistakes)
-      :error -> not_running()
+      {:error, message} ->
+        mistake(config, message, mistakes)
+
+      {:series_limit, message} ->
+        mistake(config, message, mistakes, "series_limit")
+
+      :error ->
+        Diagnostics.drop(config, "partial_write")
+        not_running()
     end
   end
 
   @doc false
   @spec mistake(map(), String.t(), :report | nil) :: :ok
-  def mistake(config, message, mistakes) do
+  def mistake(config, message, mistakes), do: mistake(config, message, mistakes, "invalid")
+
+  defp mistake(config, message, mistakes, reason) do
     case {Fake.find(config.instance), mistakes} do
-      {nil, _} -> Report.mistake(%{mistakes: mistakes || config.mistakes}, message)
-      {_fake, nil} -> Report.mistake(%{mistakes: :raise}, message)
-      {fake, :report} -> Fake.add_mistake(fake, message)
+      {nil, _} ->
+        Diagnostics.drop(config, reason)
+        Report.mistake(%{mistakes: mistakes || config.mistakes}, message)
+
+      {_fake, nil} ->
+        Report.mistake(%{mistakes: :raise}, message)
+
+      {fake, :report} ->
+        Fake.add_mistake(fake, message)
     end
   end
 

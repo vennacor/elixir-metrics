@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Instance do
   @moduledoc false
   use GenServer
 
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Fake
   alias VennacorMetrics.Http
   alias VennacorMetrics.Jobs
@@ -31,15 +32,19 @@ defmodule VennacorMetrics.Instance do
     metrics = local_metrics(config)
     collectors = if config.vm_metrics, do: Local.missing_vm_collectors(registry), else: []
 
-    case Local.taken_name(registry, collectors, metrics) do
-      nil ->
-        config = Map.merge(config, %{collectors: collectors, owner: self()})
-        :persistent_term.put({__MODULE__, instance}, config)
-        Local.register(registry, metrics, collectors)
-        Telemetry.Definitions.attach(instance, config.telemetry)
-        if config.http_requests, do: Http.attach(instance, config.http_requests)
-        if config.jobs, do: Jobs.attach(instance)
-        {:ok, {instance, %{}}}
+    with nil <- Local.taken_name(registry, collectors, metrics ++ Map.values(config.collected)),
+         table when table != :taken <- Diagnostics.register(config) do
+      collectors = if table, do: [Diagnostics | collectors], else: collectors
+      config = Map.merge(config, %{collectors: collectors, owner: self(), table: table})
+      :persistent_term.put({__MODULE__, instance}, config)
+      Local.register(registry, metrics, collectors)
+      Telemetry.Definitions.attach(instance, config.telemetry)
+      if config.http_requests, do: Http.attach(instance, config.http_requests)
+      if config.jobs, do: Jobs.attach(instance)
+      {:ok, {instance, %{}}}
+    else
+      :taken ->
+        {:stop, "diagnostics already enabled in this registry"}
 
       name ->
         {:stop, "metric [#{name}] is already in the registry"}
@@ -64,7 +69,7 @@ defmodule VennacorMetrics.Instance do
     tuples = Map.get(series, name, MapSet.new())
 
     if MapSet.size(tuples) >= metric.max_series and not MapSet.member?(tuples, labels) do
-      {:reply, {:error, "metric [#{name}]: local series limit reached"}, state}
+      {:reply, {:series_limit, "metric [#{name}]: local series limit reached"}, state}
     else
       updated = Map.put(series, name, MapSet.put(tuples, labels))
 

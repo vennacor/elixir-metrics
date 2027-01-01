@@ -112,8 +112,11 @@ defmodule VennacorMetrics.Testing do
     instance = options[:instance]
     name = to_string(name)
 
+    config = running!(instance)
+
     metric =
-      running!(instance).metrics[name] || fail("metric [#{Text.clean(name)}] is not defined")
+      config.metrics[name] || config.collected[name] ||
+        fail("metric [#{Text.clean(name)}] is not defined")
 
     expected = Enum.map(options[:labels], &expected(metric, &1))
 

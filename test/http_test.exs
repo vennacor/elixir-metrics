@@ -299,6 +299,7 @@ defmodule VennacorMetrics.HttpTest do
     %{instance: instance} =
       start_app(
         http_requests: [response_size: true, outcomes: true],
+        diagnostics: true,
         local_limits: [http_response_size_bytes: [allowed_values: [route: ["/dozen/:id"]]]]
       )
 
@@ -308,6 +309,9 @@ defmodule VennacorMetrics.HttpTest do
     get(build_conn(), "/dozen/2")
     assert_size(VennacorMetrics.render(instance), 12)
     assert length(recorded(instance)) == 2
+
+    assert VennacorMetrics.render(instance) =~
+             ~s(metrics_dropped_writes_total{reason="invalid"} 1\n)
   end
 
   test "a multipart parser error preserves the explicit body read timeout" do

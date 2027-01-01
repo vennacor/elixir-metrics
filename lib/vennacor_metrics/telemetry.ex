@@ -29,7 +29,12 @@ defmodule VennacorMetrics.Telemetry do
   def handle(event, measurements, metadata, {instance, failure, function}) do
     function.(event, measurements, metadata)
   catch
-    _, _ -> report(instance, failure)
+    _, _ -> lost(instance, failure, "callback")
+  end
+
+  def lost(instance, message, reason) do
+    VennacorMetrics.Diagnostics.drop(instance, reason)
+    report(instance, message)
   end
 
   @spec report(atom(), String.t()) :: :ok

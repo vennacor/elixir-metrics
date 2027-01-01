@@ -2,6 +2,7 @@ defmodule VennacorMetrics.Shared.Buffer do
   @moduledoc false
   use GenServer
 
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Metric
   alias VennacorMetrics.Report
   alias VennacorMetrics.Shared
@@ -27,7 +28,7 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   @doc "Adds a checked value. Waits only when the buffer is far behind."
   @spec add(map(), Metric.t(), number(), [String.t()]) :: :ok
-  def add(%{instance: instance, id: id}, metric, value, label_values) do
+  def add(%{instance: instance, id: id} = config, metric, value, label_values) do
     value = value / 1
     buckets = metric.buckets || []
     bucket = Enum.find_index(buckets, &(value <= &1 / 1)) || length(buckets)
@@ -39,10 +40,10 @@ defmodule VennacorMetrics.Shared.Buffer do
         do: GenServer.call(buffer, message, :infinity),
         else: GenServer.cast(buffer, message)
     else
-      nil -> not_running()
+      nil -> not_running(config)
     end
   catch
-    :exit, _ -> not_running()
+    :exit, _ -> not_running(config)
   end
 
   @doc "Starts a round, and returns the series that have a total to send."
@@ -68,7 +69,7 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   @impl true
   def init(config) do
-    %{id: id, metrics: metrics, shared: settings} = config.()
+    %{id: id, instance: instance, metrics: metrics, shared: settings} = config.()
     Process.flag(:trap_exit, true)
 
     metrics =
@@ -77,7 +78,7 @@ defmodule VennacorMetrics.Shared.Buffer do
         {name, %{full_name: metric.full_name, limit: limit, series: %{}, accepted: 0}}
       end
 
-    {:ok, %{id: id, metrics: metrics, taken: [], round: 0}}
+    {:ok, %{id: id, instance: instance, metrics: metrics, taken: [], round: 0}}
   end
 
   @impl true
@@ -119,7 +120,19 @@ defmodule VennacorMetrics.Shared.Buffer do
   def terminate(reason, state) do
     {:message_queue_len, unread} = Process.info(self(), :message_queue_len)
 
-    if unread > 0 or state.taken != [] or waiting_series(state) != [],
+    waiting =
+      for {_, metric} <- state.metrics, {_, series} <- metric.series, reduce: 0 do
+        total -> total + series.count
+      end
+
+    lost =
+      Enum.reduce(state.taken, waiting, fn {name, member}, total ->
+        total + state.metrics[name].series[member].taken
+      end)
+
+    if lost > 0, do: Diagnostics.drop(state.instance, "redis_unavailable", lost)
+
+    if unread > 0 or lost > 0,
       do: Report.report(if stop?(reason) and reason != @unexpected, do: @stopped, else: @failed)
 
     # A crash report shows the unread messages, which contain label values.
@@ -130,7 +143,10 @@ defmodule VennacorMetrics.Shared.Buffer do
   def format_status(status),
     do: Map.new(status, fn {key, _} -> {key, :hidden} end)
 
-  defp not_running, do: Report.report("dropped shared metrics: the buffer was not running")
+  defp not_running(config) do
+    Diagnostics.drop(config, "redis_unavailable")
+    Report.report("dropped shared metrics: the buffer was not running")
+  end
 
   defp add(%{id: id} = state, {:add, id, name, member, value, bucket}) do
     metric = state.metrics[name]
@@ -138,26 +154,34 @@ defmodule VennacorMetrics.Shared.Buffer do
 
     if series == nil and metric.limit > 0 and
          map_size(metric.series) - metric.accepted >= metric.limit do
+      Diagnostics.drop(state.instance, "series_limit")
       Report.report(full(metric.full_name, metric.limit))
       state
     else
-      series = series || %{waiting: nil, round: 0}
+      series = series || %{waiting: nil, round: 0, count: 0, taken: 0}
       {sum, buckets} = series.waiting || {0.0, %{}}
 
       case sum(sum, value) do
         :infinite ->
+          Diagnostics.drop(state.instance, "invalid")
           too_large(name)
           state
 
         sum ->
           buckets = if bucket, do: Map.update(buckets, bucket, 1, &(&1 + 1)), else: buckets
-          put_series(state, name, member, %{series | waiting: {sum, buckets}})
+
+          put_series(state, name, member, %{
+            series
+            | waiting: {sum, buckets},
+              count: series.count + 1
+          })
       end
     end
   end
 
   # The caller read the settings of a start that has ended since.
   defp add(state, {:add, _id, name, _member, _value, _bucket}) do
+    Diagnostics.drop(state.instance, "redis_unavailable")
     problem = "the library started again while they were recorded"
     Report.report("dropped values of metric [#{name}]: #{problem}")
     state
@@ -169,12 +193,18 @@ defmodule VennacorMetrics.Shared.Buffer do
 
     case sum(newer, sum) do
       :infinite ->
+        Diagnostics.drop(state.instance, "invalid", series.taken)
         too_large(name)
         state
 
       sum ->
         buckets = Map.merge(buckets, newer_buckets, fn _, one, other -> one + other end)
-        put_series(state, name, member, %{series | waiting: {sum, buckets}})
+
+        put_series(state, name, member, %{
+          series
+          | waiting: {sum, buckets},
+            count: series.count + series.taken
+        })
     end
   end
 
@@ -197,7 +227,9 @@ defmodule VennacorMetrics.Shared.Buffer do
 
   defp take_total({name, member}, state) do
     %{waiting: {sum, buckets}} = series = state.metrics[name].series[member]
-    {{name, member, sum, buckets}, put_series(state, name, member, %{series | waiting: nil})}
+
+    {{name, member, sum, buckets},
+     put_series(state, name, member, %{series | waiting: nil, taken: series.count, count: 0})}
   end
 
   defp settle_taken(state, outcomes) do
@@ -208,6 +240,9 @@ defmodule VennacorMetrics.Shared.Buffer do
       |> Enum.zip(outcomes)
       |> Enum.reduce(state.metrics, fn {{name, member}, outcome}, metrics ->
         Map.update!(metrics, name, fn metric ->
+          if reason = dropped(outcome),
+            do: Diagnostics.drop(state.instance, reason, metric.series[member].taken)
+
           accept(metric, member, accepted_in(outcome, metric, member, state.round))
         end)
       end)
@@ -216,6 +251,12 @@ defmodule VennacorMetrics.Shared.Buffer do
     metrics = Enum.reduce(names, metrics, &Map.update!(&2, &1, fn m -> forget_oldest(m) end))
     %{state | metrics: metrics, taken: []}
   end
+
+  defp dropped(:stored), do: nil
+  defp dropped(:limit), do: "series_limit"
+  defp dropped(:differs), do: "schema_conflict"
+  defp dropped({:layout, _}), do: "schema_conflict"
+  defp dropped(_), do: "redis_unavailable"
 
   # The round that last stored a series, or 0 if the store has not accepted it.
   defp accepted_in(:unknown, metric, member, _round), do: metric.series[member].round

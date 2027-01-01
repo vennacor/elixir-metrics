@@ -3,6 +3,7 @@ defmodule VennacorMetrics.QueueSizes do
   use GenServer, shutdown: :brutal_kill
 
   alias VennacorMetrics.Definition
+  alias VennacorMetrics.Diagnostics
   alias VennacorMetrics.Jobs
   alias VennacorMetrics.Telemetry
 
@@ -41,17 +42,50 @@ defmodule VennacorMetrics.QueueSizes do
 
   @impl true
   def handle_info(_message, {instance, settings} = state) do
-    for setting <- settings, conf = conf(setting.oban), do: measure(instance, setting, conf)
+    for setting <- settings, do: measure(instance, setting)
     {:noreply, state, @interval}
   end
 
-  defp conf(name) do
-    Oban.config(name)
-  rescue
-    _not_running -> nil
+  def measure(instance, setting, clock \\ &Diagnostics.now/0)
+
+  def measure(instance, %{connection: connection} = setting, clock) do
+    config = VennacorMetrics.Instance.config(instance)
+    conf = conf(setting.oban)
+    read = fn -> if conf, do: values(setting, conf), else: :error end
+
+    result =
+      Diagnostics.collect(
+        config,
+        "queue_sizes:" <> connection,
+        read,
+        clock,
+        4 * length(setting.queues)
+      )
+
+    if result == :error && conf && !VennacorMetrics.Fake.find(instance), do: report(instance)
+    result
   end
 
-  defp measure(instance, %{oban: name, queues: queues}, conf) do
+  def measure(instance, setting, _clock) do
+    if conf = conf(setting.oban) do
+      for {name, value, labels} <- values(setting, conf) do
+        VennacorMetrics.record(instance, :set, name, value, labels, :report)
+      end
+    end
+  catch
+    _, _ -> report(instance)
+  end
+
+  defp report(instance),
+    do: Telemetry.report(instance, "the sizes of the queues were not measured")
+
+  defp conf(name) do
+    Oban.config(name)
+  catch
+    _, _ -> nil
+  end
+
+  defp values(%{oban: name, queues: queues}, conf) do
     {:ok, %{rows: rows}} = Oban.Repo.query(conf, statement(conf.prefix), [queues])
     connection = Jobs.connection(name)
 
@@ -64,17 +98,15 @@ defmodule VennacorMetrics.QueueSizes do
 
     ages = for [queue, "available", _size, age] <- rows, into: %{}, do: {queue, max(age, 0)}
 
-    for {{queue, state}, size} <- sizes do
-      labels = [connection: connection, queue: queue, state: state]
-      VennacorMetrics.record(instance, :set, @size, size, labels, :report)
-    end
+    depths =
+      for {{queue, state}, size} <- sizes do
+        {@size, size, [connection: connection, queue: queue, state: state]}
+      end
 
-    for queue <- queues do
-      labels = [connection: connection, queue: queue]
-      VennacorMetrics.record(instance, :set, @age, Map.get(ages, queue, 0), labels, :report)
-    end
-  catch
-    _, _ -> Telemetry.report(instance, "the sizes of the queues were not measured")
+    depths ++
+      for queue <- queues do
+        {@age, Map.get(ages, queue, 0), [connection: connection, queue: queue]}
+      end
   end
 
   # Unfinished states sort before `completed`, and older databases refuse the name of a newer one.
