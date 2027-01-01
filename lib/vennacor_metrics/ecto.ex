@@ -99,29 +99,36 @@ defmodule VennacorMetrics.Ecto do
   end
 
   @doc false
-  def open_job(instance, owner, key) do
-    frames =
-      Enum.reject(frames(instance, owner), fn {key, _, _} -> match?({:job, _}, key) end)
+  def open_job(instance, owner, key, true), do: open(instance, owner, key, false)
 
+  def open_job(instance, owner, key, false) do
+    frames = Enum.reject(frames(instance, owner), fn {key, _, _} -> match?({:job, _}, key) end)
     Process.put({__MODULE__, instance}, {owner, [{key, 0, %{}} | frames]})
   end
 
   @doc false
   def take(instance, key) do
-    case Process.get({__MODULE__, instance}) do
+    process_key = {__MODULE__, instance}
+
+    case Process.get(process_key) do
       {owner, frames} ->
         case Instance.config(instance) do
           %{owner: ^owner} ->
-            {matches, rest} = Enum.split_with(frames, &(elem(&1, 0) == key))
+            case Enum.split_while(frames, &(elem(&1, 0) != key)) do
+              {before, [frame | after_frame]} ->
+                case before ++ after_frame do
+                  [] -> Process.delete(process_key)
+                  rest -> Process.put(process_key, {owner, rest})
+                end
 
-            if rest == [],
-              do: Process.delete({__MODULE__, instance}),
-              else: Process.put({__MODULE__, instance}, {owner, rest})
+                frame
 
-            List.first(matches)
+              {_, []} ->
+                nil
+            end
 
           _ ->
-            Process.delete({__MODULE__, instance})
+            Process.delete(process_key)
             nil
         end
 

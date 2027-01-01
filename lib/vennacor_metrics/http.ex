@@ -28,6 +28,13 @@ defmodule VennacorMetrics.Http do
 
   @spec attach(map()) :: :ok
   def attach(%{instance: instance} = config) do
+    config = %{
+      instance: instance,
+      owner: config.owner,
+      ecto: config.ecto != nil,
+      http_requests: config.http_requests
+    }
+
     Telemetry.attach(
       instance,
       :http_requests,
@@ -74,11 +81,11 @@ defmodule VennacorMetrics.Http do
     except = config.http_requests || []
 
     if request && !conn.private[:vennacor_metrics_scrape] && conn.request_path not in except do
+      seconds = if config.http_requests, do: VennacorMetrics.seconds_since(request.start)
       route = route(request)
       Ecto.record(instance, scope, :request, route)
 
       if config.http_requests do
-        seconds = VennacorMetrics.seconds_since(request.start)
         labels = [method: method(request.method || conn.method), route: route, status: status.()]
         VennacorMetrics.record(instance, :observe, @name, seconds, labels, :report)
       end

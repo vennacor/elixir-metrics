@@ -122,6 +122,41 @@ defmodule VennacorMetrics.EctoTest do
     refute text =~ "http_request_duration_seconds"
   end
 
+  test "overlapping requests in different processes keep independent totals" do
+    instance = Instances.start(ecto: @options)
+    parent = self()
+
+    requests =
+      for {route, count} <- [{"/first", 1}, {"/second", 3}] do
+        Task.async(fn ->
+          conn = %{method: "GET", status: 200, private: %{}, request_path: route}
+          :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+
+          :telemetry.execute([:phoenix, :router_dispatch, :start], %{}, %{
+            conn: conn,
+            route: route,
+            plug: __MODULE__
+          })
+
+          for _ <- 1..count, do: query(:one, %{total_time: @ten_ms})
+          send(parent, {:open, self()})
+
+          assert_receive :complete, 5000
+          :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
+        end)
+      end
+
+    for %{pid: pid} <- requests, do: assert_receive({:open, ^pid}, 5000)
+    for %{pid: pid} <- requests, do: send(pid, :complete)
+    Task.await_many(requests)
+
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_count{scope="request",name="/first"} 1\n)
+    assert text =~ ~s(db_queries_count{scope="request",name="/second"} 1\n)
+    assert text =~ ~s(db_queries_sum{scope="request",name="/first"} 1\n)
+    assert text =~ ~s(db_queries_sum{scope="request",name="/second"} 3\n)
+  end
+
   defp operation(instance, name, function),
     do: Ecto.with_operation(name, function, instance: instance)
 
@@ -144,6 +179,13 @@ defmodule VennacorMetrics.EctoIntegrationTest do
     use Oban.Worker
 
     @impl true
+    def perform(%{args: %{"nested" => true}, conf: conf}) do
+      ObanApp.sql(:ecto_metrics_repo, "SELECT 1")
+      {:ok, _} = Oban.insert(conf.name, new(%{}))
+      ObanApp.sql(:ecto_metrics_repo, "SELECT 2")
+      :ok
+    end
+
     def perform(_job) do
       ObanApp.sql(:ecto_metrics_repo, "SELECT 1")
       :ok
@@ -251,6 +293,31 @@ defmodule VennacorMetrics.EctoIntegrationTest do
     assert text =~ ~s(db_queries_sum{scope="callback",name="db"} 5)
     assert text =~ ~s(db_rows_sum{scope="callback",name="db"} 2)
     assert text =~ ~s(db_query_contributors_sum{scope="callback",name="db",field="rows"} 2)
+
+    labels = ~s(scope="callback",name="db")
+    native = System.convert_time_unit(1, :second, :native)
+    totals = for {measurements, _} <- events, do: measurements.total_time
+
+    assert_in_delta sample(text, "db_query_duration_seconds", labels),
+                    Enum.sum(totals) / native,
+                    1.0e-9
+
+    for {field, key} <- [queue: :queue_time, execution: :query_time, decode: :decode_time] do
+      values = for {%{^key => value}, _} <- events, is_integer(value), value >= 0, do: value
+
+      assert sample(text, "db_query_contributors", labels <> ~s(,field="#{field}")) ==
+               length(values)
+
+      phase_labels = labels <> ~s(,phase="#{field}")
+
+      if values == [] do
+        refute text =~ "db_query_phase_seconds_sum{" <> phase_labels <> "}"
+      else
+        assert_in_delta sample(text, "db_query_phase_seconds", phase_labels),
+                        Enum.sum(values) / native,
+                        1.0e-9
+      end
+    end
   end
 
   test "accounts for a real Oban attempt using the worker process events" do
@@ -290,6 +357,26 @@ defmodule VennacorMetrics.EctoIntegrationTest do
              VennacorMetrics.render(instance) =~
                ~s(db_queries_sum{scope="job",name="#{worker}"} #{count}\n)
            end)
+  end
+
+  test "a nested inline Oban job preserves its parent's query counts" do
+    instance = Instances.start(ecto: [prefixes: [[:first_ecto]]])
+    oban = ObanApp.start_oban(:ecto_metrics_repo, engine: Oban.Engines.Inline, queues: [])
+    assert {:ok, _} = Oban.insert(oban, Worker.new(%{nested: true}))
+
+    worker = Oban.Worker.to_string(Worker)
+    text = VennacorMetrics.render(instance)
+    assert text =~ ~s(db_queries_count{scope="job",name="#{worker}"} 2\n)
+    assert text =~ ~s(db_queries_sum{scope="job",name="#{worker}"} 3\n)
+    assert text =~ ~s(db_queries_bucket{scope="job",name="#{worker}",le="1"} 1\n)
+  end
+
+  defp sample(text, metric, labels) do
+    prefix = metric <> "_sum{" <> labels <> "} "
+    line = text |> String.split("\n") |> Enum.find(&String.starts_with?(&1, prefix))
+    assert line, "missing sample #{prefix}"
+    {value, ""} = line |> String.replace_prefix(prefix, "") |> Float.parse()
+    value
   end
 
   defp attach(events, fun) do

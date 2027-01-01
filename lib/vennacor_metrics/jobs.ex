@@ -34,6 +34,13 @@ defmodule VennacorMetrics.Jobs do
 
   @spec attach(map()) :: :ok
   def attach(%{instance: instance} = config) do
+    config = %{
+      instance: instance,
+      owner: config.owner,
+      ecto: config.ecto != nil,
+      jobs: config.jobs
+    }
+
     events = if config.ecto, do: [[:oban, :job, :start] | @events], else: @events
 
     Telemetry.attach(
@@ -47,8 +54,9 @@ defmodule VennacorMetrics.Jobs do
     )
   end
 
-  defp handle(:start, _, metadata, config) do
-    Ecto.open_job(config.instance, config.owner, job_key(metadata))
+  defp handle(:start, _, %{conf: conf} = metadata, config) do
+    inline? = Map.get(conf, :testing) == :inline or Map.get(conf, :engine) == Oban.Engines.Inline
+    Ecto.open_job(config.instance, config.owner, job_key(metadata), inline?)
   end
 
   defp handle(event, measurements, %{conf: conf, job: job} = metadata, config) do
@@ -69,7 +77,9 @@ defmodule VennacorMetrics.Jobs do
     end
   end
 
-  defp job_key(%{conf: conf, job: job}), do: {:job, {conf.name, Map.get(job, :id), job.attempt}}
+  defp job_key(%{conf: conf, job: job}) do
+    {:job, {conf.name, Map.get(job, :id), job.attempt, job.worker, Map.get(job, :attempted_at)}}
+  end
 
   @spec connection(term()) :: String.t()
   def connection(Oban), do: "oban"
