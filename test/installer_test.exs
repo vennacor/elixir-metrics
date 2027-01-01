@@ -69,6 +69,15 @@ defmodule VennacorMetrics.InstallerTest do
       try do
         capture_io(fn -> install([]) end)
         assert File.read!(@application) =~ "ecto: [prefixes: [[:explicit, :repo]]]"
+
+        File.write!(@application, @source)
+        Application.put_env(:fixture, Fixture.Repo, telemetry_prefix: [:invalid, :query])
+        before = snapshot()
+
+        for args <- [[], ["--preview"]] do
+          assert_raise Mix.Error, ~r/without a final :query/, fn -> install(args) end
+          assert snapshot() == before
+        end
       after
         Application.delete_env(:fixture, Fixture.Repo)
         Application.delete_env(:fixture, :ecto_repos)
@@ -89,6 +98,8 @@ defmodule VennacorMetrics.InstallerTest do
              ), @endpoint_source, "literal children list"},
             {@source, String.replace(@endpoint_source, ":phoenix, :endpoint", ":custom, :stop"),
              "Phoenix endpoint"},
+            {String.replace(@source, "FixtureWeb.Endpoint", "__MODULE__.Endpoint"),
+             @endpoint_source, "Phoenix endpoint"},
             {String.replace(
                @source,
                "FixtureWeb.Telemetry,",
@@ -101,6 +112,17 @@ defmodule VennacorMetrics.InstallerTest do
         assert_raise Mix.Error, ~r/#{reason}/, fn -> install([]) end
         assert snapshot() == before
       end
+
+      File.write!(@application, @source)
+
+      File.write!(
+        "lib/fixture_web/telemetry.ex",
+        "children = [{VennacorMetrics, vm_metrics: true}]"
+      )
+
+      before = snapshot()
+      assert_raise Mix.Error, ~r/startup in lib\/fixture_web\/telemetry.ex/, fn -> install([]) end
+      assert snapshot() == before
     end)
   end
 

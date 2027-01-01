@@ -20,6 +20,7 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
          {:ok, source} <- parse(original),
          {:ok, assignment, children} <- supervision(source, module),
          :ok <- endpoint(children, app),
+         :ok <- check_other_sources(path),
          {:ok, child} <- child(app, deps),
          {:ok, updated} <- insert(source, original, assignment, children, child) do
       apply_change(path, original, updated, mode, args)
@@ -91,7 +92,10 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
 
   defp supervisor_alias?(_), do: false
 
-  defp alias_module({:__aliases__, _, parts}), do: Module.concat(parts)
+  defp alias_module({:__aliases__, _, parts}) do
+    if Enum.all?(parts, &is_atom/1), do: Module.concat(parts)
+  end
+
   defp alias_module(_), do: nil
 
   defp contains?(ast, predicate) do
@@ -139,6 +143,38 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
   defp metrics_alias?(VennacorMetrics), do: true
   defp metrics_alias?(_), do: false
 
+  defp check_other_sources(application_path) do
+    "lib/**/*.ex"
+    |> Path.wildcard()
+    |> Enum.reject(&(&1 == application_path))
+    |> Enum.reduce_while(:ok, fn path, :ok ->
+      with {:ok, text} <- File.read(path),
+           {:ok, source} <- parse(text),
+           false <- contains?(source, &metrics_start?/1) do
+        {:cont, :ok}
+      else
+        true ->
+          {:halt, {:error, "Existing VennacorMetrics startup in #{path} needs manual migration."}}
+
+        _ ->
+          {:halt, {:error, "Could not check #{path} for existing metrics startup."}}
+      end
+    end)
+  end
+
+  defp metrics_start?({module, _}), do: metrics_module?(module)
+
+  defp metrics_start?({{:., _, [module, function]}, _, _})
+       when function in [:child_spec, :start_link],
+       do: metrics_module?(module)
+
+  defp metrics_start?({:alias, _, [module, [as: _]]}), do: metrics_module?(module)
+  defp metrics_start?(list) when is_list(list), do: Enum.any?(list, &metrics_module?/1)
+  defp metrics_start?(_), do: false
+
+  defp metrics_module?(module),
+    do: module == VennacorMetrics or alias_module(module) == VennacorMetrics
+
   defp child(app, deps) do
     options =
       if :ecto_sql in deps do
@@ -153,27 +189,24 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
         []
       end
 
-    if Enum.all?(
-         options,
-         &(is_list(&1) and &1 != [] and Enum.all?(&1, fn part -> is_atom(part) end))
-       ) do
-      ecto = if options == [], do: "", else: ",\n ecto: [prefixes: #{inspect(options)}]"
+    if options != [], do: VennacorMetrics.Ecto.settings(prefixes: options)
 
-      {:ok,
-       """
-       {VennacorMetrics,
-        namespace: #{inspect(Atom.to_string(app))},
-        vm_metrics: true,
-        http_requests: true,
-        listener:
-          Elixir.System.get_env("VENNACOR_METRICS_LISTENER") == "1" &&
-            [ip: {127, 0, 0, 1}, port: 9568]#{ecto}}
-       """
-       |> Code.format_string!()
-       |> IO.iodata_to_binary()}
-    else
-      {:error, "Configured Ecto telemetry_prefix must be a nonempty list of atoms."}
-    end
+    ecto = if options == [], do: "", else: ",\n ecto: [prefixes: #{inspect(options)}]"
+
+    {:ok,
+     """
+     {VennacorMetrics,
+      namespace: #{inspect(Atom.to_string(app))},
+      vm_metrics: true,
+      http_requests: true,
+      listener:
+        Elixir.System.get_env("VENNACOR_METRICS_LISTENER") == "1" &&
+          [ip: {127, 0, 0, 1}, port: 9568]#{ecto}}
+     """
+     |> Code.format_string!()
+     |> IO.iodata_to_binary()}
+  catch
+    {:invalid, reason} -> {:error, reason}
   end
 
   defp insert(source, original, {assignment, meta}, children, child) do
