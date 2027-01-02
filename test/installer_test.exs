@@ -213,6 +213,54 @@ children = [{Metrics, []}]",
   end
 
   @tag :tmp_dir
+  test "doctor recognizes qualified plugs and flags uncertain wiring", %{tmp_dir: dir} do
+    project(dir, @source, "", fn ->
+      capture_io(fn -> install([]) end)
+      installed = File.read!(@application)
+      plug = "plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]"
+      qualified = String.replace(plug, "Plug.Telemetry", "Elixir.Plug.Telemetry")
+      aliased = "alias Plug.Telemetry\n plug Telemetry, event_prefix: [:phoenix, :endpoint]"
+
+      File.write!(@endpoint, String.replace(@endpoint_source, plug, qualified))
+      assert capture_io(fn -> doctor() end) =~ "wiring found"
+
+      for {replacement, reason} <- [
+            {plug <> "\n" <> qualified, ~r/duplicate endpoint events/},
+            {aliased, ~r/unsupported/},
+            {plug <> "\n" <> aliased, ~r/unsupported/},
+            {plug <> "\n if enabled?(), do: (#{plug})", ~r/unsupported/}
+          ] do
+        File.write!(@endpoint, String.replace(@endpoint_source, plug, replacement))
+        assert_raise Mix.Error, reason, fn -> doctor() end
+      end
+
+      File.write!(@endpoint, @endpoint_source)
+
+      File.write!("lib/fixture_web/telemetry.ex", """
+      defmodule FixtureWeb.Telemetry do
+        use Supervisor
+        def init(_), do: Supervisor.init([{VennacorMetrics, http_requests: true}], strategy: :one_for_one)
+      end
+      """)
+
+      File.write!(@application, @source)
+      assert_raise Mix.Error, ~r/check aliases and nested supervisors/i, fn -> doctor() end
+
+      File.write!(
+        @application,
+        installed
+        |> String.replace("VennacorMetrics,", "Metrics,")
+        |> String.replace(
+          "use Application",
+          "use Application\n alias VennacorMetrics, as: Metrics"
+        )
+      )
+
+      assert_raise Mix.Error, ~r/check aliases and nested supervisors/i, fn -> doctor() end
+    end)
+  end
+
+  @tag :tmp_dir
   test "live doctor distinguishes missing, disabled, disjoint and overlapping handlers", %{
     tmp_dir: dir
   } do

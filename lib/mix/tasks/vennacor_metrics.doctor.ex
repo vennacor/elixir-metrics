@@ -35,8 +35,20 @@ defmodule Mix.Tasks.VennacorMetrics.Doctor do
   end
 
   defp check_plugs(nodes) do
+    {direct, rest} =
+      Enum.split_with(nodes, fn
+        {:plug, _, [name, _]} -> Install.alias_module(name) == Plug.Telemetry
+        _ -> false
+      end)
+
+    if Enum.any?(Macro.prewalker(rest), fn
+         {:alias, _, [_, [as: {:__aliases__, _, [:Plug]}]]} -> true
+         node -> Install.alias_module(node) == Plug.Telemetry
+       end),
+       do: unsupported()
+
     prefixes =
-      for {:plug, _, [{:__aliases__, _, [:Plug, :Telemetry]}, options]} <- nodes do
+      for {:plug, _, [_, options]} <- direct do
         unless Keyword.keyword?(options) and Macro.quoted_literal?(options[:event_prefix]),
           do: unsupported()
 
@@ -46,7 +58,7 @@ defmodule Mix.Tasks.VennacorMetrics.Doctor do
     case Enum.count(prefixes, &(&1 == [:phoenix, :endpoint])) do
       0 ->
         Mix.raise(
-          "Static: missing endpoint events. Add plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]."
+          "Static: missing endpoint events in direct plugs. Check custom wiring before adding plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]."
         )
 
       1 ->
@@ -60,14 +72,21 @@ defmodule Mix.Tasks.VennacorMetrics.Doctor do
   defp check_children(children, endpoint) do
     options =
       Enum.flat_map(children, fn
-        {:__aliases__, _, [:VennacorMetrics]} -> [[]]
-        {name, opts} -> if Install.alias_module(name) == VennacorMetrics, do: [opts], else: []
-        _ -> []
+        {:__aliases__, _, _} = name ->
+          if Install.alias_module(name) == VennacorMetrics, do: [[]], else: []
+
+        {name, opts} ->
+          if Install.alias_module(name) == VennacorMetrics, do: [opts], else: []
+
+        _ ->
+          []
       end)
 
     case options do
       [] ->
-        Mix.raise("Static: missing VennacorMetrics child. Add it before the endpoint.")
+        Mix.raise(
+          "Static: missing VennacorMetrics child in direct declarations. Check aliases and nested supervisors before adding a child."
+        )
 
       [opts] ->
         unless Keyword.keyword?(opts), do: unsupported()
