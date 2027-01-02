@@ -930,6 +930,37 @@ from your backup, remove any optional instrumentation you added, and restart.
 If nothing else uses the dependency, remove its declaration and unlock it
 with `mix deps.unlock vennacor_metrics`.
 
+### Check Phoenix wiring
+
+From a trusted, already compiled Mix project, run `mix vennacor_metrics.doctor`.
+Exit 0 means the source shows one supervised Phoenix endpoint, one
+`plug Plug.Telemetry, event_prefix: [:phoenix, :endpoint]` on it and a
+`{VennacorMetrics, http_requests: true}` child (HTTP options also work).
+Missing or duplicate wiring and unsupported layouts exit 1. Check custom
+supervisors, aliases, generated plugs and dynamic settings by hand. The task
+expects a literal application callback in `mix.exs`, the installer’s literal
+children list and conventional source paths in a single app. It checks direct
+declarations only. It does not evaluate listener settings or verify a scrape.
+
+For live checks, run this **inside the app's existing IEx session with Mix**
+from the project root:
+
+```elixir
+Mix.Task.rerun("vennacor_metrics.doctor", ["--live"])
+```
+
+This repeats the source checks, then checks the default metrics process, its
+Phoenix stop handler, other HTTP instances with overlapping endpoint scopes,
+and the private listener. A disabled listener is fine. A missing process,
+missing handler, occupied port or other listener failure raises `Mix.Error`.
+Running `mix vennacor_metrics.doctor --live` in a new shell inspects a new VM
+and exits 1 if metrics are absent. It cannot inspect another node or a release.
+A bound listener does not prove a scrape works. Use the request check above.
+
+Mix itself loads project code and configuration and can update its build cache.
+The doctor never starts the app, sends a request, opens a socket or changes
+handlers or files. To roll back, stop invoking it.
+
 ## Serving the metrics
 
 `VennacorMetrics.Plug` serves the metrics on one path. In Phoenix, put it in the endpoint, above the
