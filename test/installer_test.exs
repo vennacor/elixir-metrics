@@ -228,6 +228,8 @@ children = [{Metrics, []}]",
             {plug <> "\n" <> qualified, ~r/duplicate endpoint events/},
             {aliased, ~r/unsupported/},
             {plug <> "\n" <> aliased, ~r/unsupported/},
+            {plug <> "\n" <> String.replace(aliased, "Plug.Telemetry", "Plug.{Conn, Telemetry}"),
+             ~r/unsupported/},
             {plug <> "\n if enabled?(), do: (#{plug})", ~r/unsupported/}
           ] do
         File.write!(@endpoint, String.replace(@endpoint_source, plug, replacement))

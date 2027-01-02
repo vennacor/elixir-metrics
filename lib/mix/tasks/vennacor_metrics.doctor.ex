@@ -42,8 +42,14 @@ defmodule Mix.Tasks.VennacorMetrics.Doctor do
       end)
 
     if Enum.any?(Macro.prewalker(rest), fn
-         {:alias, _, [_, [as: {:__aliases__, _, [:Plug]}]]} -> true
-         node -> Install.alias_module(node) == Plug.Telemetry
+         {:alias, _, args} ->
+           Enum.any?(Macro.prewalker(args), fn
+             {:__aliases__, _, parts} -> List.last(parts) in [:Plug, :Telemetry]
+             _ -> false
+           end)
+
+         node ->
+           Install.alias_module(node) == Plug.Telemetry
        end),
        do: unsupported()
 
