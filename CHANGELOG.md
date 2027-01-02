@@ -1,11 +1,13 @@
 # Changelog
 
-## Unreleased
+## 0.1.1
 
 - Read-only Phoenix setup checks with `mix vennacor_metrics.doctor`.
 - Explicit duration measurements for plain Plug responders.
 - Opt-in Phoenix endpoint selection for HTTP metrics and Ecto request counts.
 - Make Hex the default installation path.
+- Document how to use an existing Prometheus registry alongside the library.
+- Isolate Phoenix telemetry tests so concurrent requests cannot affect their counts.
 
 ## 0.1.0
 

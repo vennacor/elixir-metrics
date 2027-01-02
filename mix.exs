@@ -1,12 +1,13 @@
 defmodule VennacorMetrics.MixProject do
   use Mix.Project
 
+  @version "0.1.1"
   @source_url "https://github.com/vennacor/elixir-metrics"
 
   def project do
     [
       app: :vennacor_metrics,
-      version: "0.1.0",
+      version: @version,
       elixir: "~> 1.17",
       description: "Records Prometheus metrics without breaking the app.",
       consolidate_protocols: Mix.env() != :test,
@@ -14,7 +15,7 @@ defmodule VennacorMetrics.MixProject do
       test_ignore_filters: [~r"^test/fixtures/"],
       deps: deps(),
       package: package(),
-      docs: [main: "readme", extras: ~w(README.md CHANGELOG.md), source_ref: "v0.1.0"],
+      docs: [main: "readme", extras: ~w(README.md CHANGELOG.md), source_ref: "v#{@version}"],
       source_url: @source_url
     ]
   end
