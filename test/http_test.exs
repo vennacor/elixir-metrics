@@ -490,6 +490,88 @@ defmodule VennacorMetrics.HttpTest do
     assert recorded(instance) == []
   end
 
+  test "a wrapper around a real Phoenix endpoint records each enabled family once" do
+    instance =
+      Instances.start(
+        http_requests: [outcomes: true, response_size: true],
+        ecto: [prefixes: [[:mixed]]]
+      )
+
+    selected = Instances.start(endpoint: Endpoint, http_requests: true)
+    other = Instances.start(endpoint: VennacorMetrics.LiveViewApp.Endpoint, http_requests: true)
+    options = PhoenixApp.options(Bandit.PhoenixAdapter, instance) |> Keyword.put(:server, false)
+    start_supervised!({Endpoint, options})
+
+    plug = fn conn, _ ->
+      VennacorMetrics.Request.measure(
+        conn,
+        [instance: instance, route: "/outer"],
+        fn conn ->
+          VennacorMetrics.Request.measure(conn, [instance: other], &Endpoint.call(&1, []))
+        end
+      )
+    end
+
+    server =
+      start_supervised!({Bandit, plug: plug, ip: {127, 0, 0, 1}, port: 0, startup_log: false})
+
+    {:ok, {_, port}} = ThousandIsland.listener_info(server)
+    url = "http://127.0.0.1:#{port}"
+    assert Req.get!(url <> "/dozen/7", retry: false).body == "hello world!"
+    assert_receive {:over, _}
+    assert Req.get!(url <> "/halted", retry: false).status == 401
+    assert_receive {:over, _}
+    assert Req.get!(url <> "/metrics", retry: false).status == 200
+    assert_receive {:over, _}
+
+    text = VennacorMetrics.render(instance)
+    assert recorded(instance) == [{"GET", "/dozen/:id", "200", 1}, {"GET", "unmatched", "401", 1}]
+
+    assert recorded(selected) == recorded(instance)
+    assert recorded(other) == []
+
+    for family <- [
+          "http_response_size_bytes_count",
+          "http_request_outcomes_total",
+          "db_queries_count"
+        ] do
+      assert length(
+               Enum.filter(String.split(text, "\n"), &String.starts_with?(&1, family <> "{"))
+             ) == 2
+    end
+
+    assert text =~
+             ~s(http_response_size_bytes_count{method="GET",route="/dozen/:id",status="200"} 1\n)
+
+    assert text =~
+             ~s(http_response_size_bytes_sum{method="GET",route="/dozen/:id",status="200"} 12\n)
+
+    assert text =~
+             ~s(http_response_size_bytes_count{method="GET",route="unmatched",status="401"} 1\n)
+
+    assert text =~
+             ~s(http_request_outcomes_total{method="GET",route="/dozen/:id",status_class="2xx",outcome="response"} 1\n)
+
+    assert text =~
+             ~s(http_request_outcomes_total{method="GET",route="unmatched",status_class="4xx",outcome="response"} 1\n)
+
+    assert text =~ ~s(db_queries_count{scope="request",name="/dozen/:id"} 1\n)
+    assert text =~ ~s(db_queries_count{scope="request",name="unmatched"} 1\n)
+    refute text =~ "/outer"
+  end
+
+  test "a Phoenix start without a terminal suppresses wrapper fallback" do
+    instance = Instances.start(http_requests: true)
+    conn = Plug.Test.conn(:get, "/unfinished")
+
+    VennacorMetrics.Request.measure(conn, [instance: instance, route: "/outer"], fn conn ->
+      :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+      Plug.Conn.send_resp(conn, 200, "ok")
+    end)
+
+    assert recorded(instance) == []
+  end
+
   defp abandoned("Bandit", handler, _monitor) do
     send(handler, :go_on)
     assert_receive {:over, ^handler}

@@ -5,8 +5,8 @@ Run the private listener and related endpoint tests with
 Change the seed to vary test order.
 
 Phoenix endpoint telemetry handlers receive events from the whole VM. PlugTest
-runs in ExUnit's synchronous phase so its private listener checks cannot see
-the synthetic endpoint events from the async EctoTest. EctoTest still tests
+and EctoTest run synchronously so the private listener checks cannot see
+EctoTest's synthetic endpoint events. EctoTest still tests
 overlapping requests in separate tasks. Keep new async endpoint emitters and
 subscribers isolated from each other. ExUnit scheduling only isolates cases
 within one run, so supervise test processes and stop their services before

@@ -1,7 +1,7 @@
 defmodule VennacorMetrics.Http do
   @moduledoc false
 
-  @compile {:no_warn_undefined, [Plug.Conn, Plug.Conn.Status]}
+  @compile {:no_warn_undefined, [Plug.Conn, Plug.Conn.Status, VennacorMetrics.Request]}
 
   alias VennacorMetrics.Definition
   alias VennacorMetrics.Ecto
@@ -85,7 +85,12 @@ defmodule VennacorMetrics.Http do
       :http_requests,
       events,
       "an HTTP request was not recorded",
-      fn event, _measurements, metadata -> select(event, metadata, config) end
+      fn event, _measurements, metadata ->
+        if event == [:phoenix, :endpoint, :start] and Code.ensure_loaded?(VennacorMetrics.Request),
+          do: VennacorMetrics.Request.clear(instance)
+
+        select(event, metadata, config)
+      end
     )
   end
 

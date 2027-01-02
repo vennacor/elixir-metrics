@@ -305,7 +305,8 @@ defmodule VennacorMetrics do
 
   defp find(_config, _name), do: {:error, "a metric name must be an atom or a string"}
 
-  defp not_running,
+  @doc false
+  def not_running,
     do: Report.report("metrics were recorded while VennacorMetrics was not running")
 
   @doc false
