@@ -3,6 +3,8 @@
 ## Unreleased
 
 - Explicit duration measurements for plain Plug responders.
+- Opt-in Phoenix endpoint selection for HTTP metrics and Ecto request counts.
+- Make Hex the default installation path.
 
 ## 0.1.0
 

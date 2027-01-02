@@ -19,6 +19,14 @@ defmodule VennacorMetrics.ReadmeTest do
     |> Enum.sort()
   end
 
+  test "the install example records a counter" do
+    [dependency, example | _] = blocks(section("Install"))
+    assert {{:vennacor_metrics, "~> 0.1.0"}, _} = Code.eval_string(dependency)
+    {_, bindings} = Code.eval_string(example)
+    assert samples() == ["jobs_total 1"]
+    Supervisor.stop(bindings[:supervisor])
+  end
+
   test "the first example gives the text it promises" do
     section = section("Local metrics")
     [metrics, children, recording | _] = blocks(section)

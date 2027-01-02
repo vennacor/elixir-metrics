@@ -1,5 +1,5 @@
 defmodule VennacorMetrics.PlugTest do
-  use ExUnit.Case, async: true
+  use ExUnit.Case
 
   import Plug.Conn
   import Plug.Test
@@ -85,27 +85,32 @@ defmodule VennacorMetrics.PlugTest do
 
   test "private listeners serve only their own registry and path", %{instance: disabled} do
     assert VennacorMetrics.listener_status(disabled) == :disabled
+    baseline = handler_ids()
+    on_exit(fn -> assert handler_ids() == baseline end)
+
     first = listener(2, [path: "/private/metrics"], http_requests: true)
     second = listener(5)
     assert {:ok, {{127, 0, 0, 1}, first_port}} = VennacorMetrics.listener_status(first)
     assert {:ok, {{127, 0, 0, 1}, second_port}} = VennacorMetrics.listener_status(second)
     assert first_port > 0 and second_port > 0 and first_port != second_port
+    assert MapSet.member?(handler_ids(), {VennacorMetrics, first, :http_requests})
 
-    assert {200, text} = request(first_port, "GET", "/private/metrics")
+    assert {200, text} = unobserved_request(first, first_port, "GET", "/private/metrics")
     assert text == VennacorMetrics.render(first)
     assert text =~ "hits_total 2\n"
-    assert {200, text} = request(second_port, "GET", "/metrics")
+    assert {200, text} = unobserved_request(first, second_port, "GET", "/metrics")
     assert text == VennacorMetrics.render(second)
     assert text =~ "hits_total 5\n"
-    assert {200, ""} = request(first_port, "HEAD", "/private/metrics")
-    assert {404, ""} = request(first_port, "POST", "/private/metrics")
-    assert {404, ""} = request(first_port, "GET", "/metrics")
+    assert {200, ""} = unobserved_request(first, first_port, "HEAD", "/private/metrics")
+    assert {404, ""} = unobserved_request(first, first_port, "POST", "/private/metrics")
+    assert {404, ""} = unobserved_request(first, first_port, "GET", "/metrics")
 
-    refute VennacorMetrics.render(first) =~ "http_request_duration_seconds_count"
+    assert duration_count(first) == 0
     conn = %{Plug.Test.conn(:get, "/application") | status: 200}
     :telemetry.execute([:phoenix, :endpoint, :start], %{}, %{conn: conn})
+    assert duration_count(first) == 0
     :telemetry.execute([:phoenix, :endpoint, :stop], %{}, %{conn: conn})
-    assert VennacorMetrics.render(first) =~ "http_request_duration_seconds_count"
+    assert duration_count(first) == 1
 
     :ok = Supervisor.terminate_child(first, VennacorMetrics.Instance)
     assert {503, ""} = request(first_port, "GET", "/private/metrics")
@@ -254,6 +259,23 @@ defmodule VennacorMetrics.PlugTest do
     instance
   end
 
+  defp handler_ids do
+    MapSet.new(:telemetry.list_handlers([]), & &1.id)
+  end
+
+  defp duration_count(instance) do
+    ~r/^http_request_duration_seconds_count\{.*\} (\d+)$/m
+    |> Regex.scan(VennacorMetrics.render(instance), capture: :all_but_first)
+    |> Enum.reduce(0, fn [count], total -> total + String.to_integer(count) end)
+  end
+
+  defp unobserved_request(instance, port, method, path) do
+    before = duration_count(instance)
+    response = request(port, method, path)
+    assert duration_count(instance) == before
+    response
+  end
+
   defp request(port, method, path) do
     {:ok, socket} = :gen_tcp.connect({127, 0, 0, 1}, port, [:binary, active: false], 2_000)
 
@@ -378,6 +400,13 @@ defmodule VennacorMetrics.RequestTest do
     refute text =~ "secret-marker"
     refute text =~ "http_response_size_bytes_count"
     refute text =~ "http_request_outcomes_total{"
+  end
+
+  test "an endpoint selector ignores bare Plug responses" do
+    selected = Instances.start(endpoint: VennacorMetrics.PhoenixApp.Endpoint, http_requests: true)
+    pending = Request.measure(conn(:get, "/plain"), [instance: selected], &resp(&1, 200, "ok"))
+    assert send_resp(pending).resp_body == "ok"
+    assert counts(VennacorMetrics.render(selected)) == []
   end
 
   test "only the latest wrapper records and a delayed response waits", %{instance: instance} do
