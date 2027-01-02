@@ -47,6 +47,23 @@ and Valkey 8 suites. The integration versions below describe the CI lock.
 | Ecto SQL 3.15 and Oban 2.24 | Same-process query events. See [Ecto database work](#ecto-database-work) for synchronous job limits. Queue snapshots need PostgreSQL. |
 | Outgoing HTTP | Req 0.7 |
 
+### Upgrade from Hex 0.1.0 to 0.1.1
+
+Save the working revision and lockfile. Record a counter increment and, for
+Phoenix, a request to a known route. The dependency range above includes
+0.1.1, but `mix deps.get` keeps an existing 0.1.0 lock. Once 0.1.1 is on Hex,
+use `{:vennacor_metrics, "0.1.1"}` to select that exact patch, run
+`mix deps.update vennacor_metrics` and review the lockfile diff. Rebuild and
+restart with the same configuration. Repeat the checks and compare names,
+labels, bucket boundaries and count increases. Local values reset on restart.
+Shared Redis data needs no migration.
+
+[Check Phoenix wiring](#check-phoenix-wiring) without rerunning the installer.
+Phoenix still measures requests across the VM unless you
+[select an endpoint](#http-requests). For plain Plug, use an instance without an
+endpoint filter and [wrap responders](#plain-plug-requests) to measure
+duration only. Use fixed route templates.
+
 ### Upgrade from a Git pin
 
 1. Save the working application revision, including `mix.exs`, `mix.lock`,
@@ -64,10 +81,13 @@ and Valkey 8 suites. The integration versions below describe the CI lock.
    `http_requests: [response_size: true, outcomes: true]` and repeat the request.
    The duration buckets stay the same. Recompile the library when adding Plug or Req.
 
-To roll back, redeploy the saved revision as a unit. Restore the dependency,
-lock, configuration and application code together, including any new wrappers.
+### Roll back either upgrade
+
+Redeploy the saved revision without any new `endpoint` settings,
+`VennacorMetrics.Request.measure/3` wrappers or doctor invocations.
+Restore the dependency, lock, configuration and application code together.
 Rebuild from clean dependencies with `mix deps.get --check-locked` and
-`mix compile`, restart, and repeat both scrapes with the same inputs.
+`mix compile`, restart, and repeat the checks with the same inputs.
 
 ## Local metrics
 
