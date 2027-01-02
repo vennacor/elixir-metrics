@@ -5,6 +5,26 @@ defmodule VennacorMetrics.SettingsTest do
 
   alias VennacorMetrics.Settings
 
+  test "validates endpoint selection before attaching subscriptions" do
+    endpoint = VennacorMetrics.PhoenixApp.Endpoint
+    event = [:phoenix, :endpoint, :start]
+
+    for invalid <- [nil, "Endpoint", 1, __MODULE__, MissingEndpoint] do
+      assert error(endpoint: invalid, http_requests: true) ==
+               "endpoint must be a Phoenix endpoint module"
+
+      refute Enum.any?(:telemetry.list_handlers(event), fn handler ->
+               handler.id == {VennacorMetrics, :settings_test, :http_requests}
+             end)
+    end
+
+    instance = VennacorMetrics.Instances.start(endpoint: endpoint)
+
+    refute Enum.any?(:telemetry.list_handlers(event), fn handler ->
+             handler.id == {VennacorMetrics, instance, :http_requests}
+           end)
+  end
+
   @default_buckets [0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10]
 
   defp error(options) do

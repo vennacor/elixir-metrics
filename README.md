@@ -330,6 +330,25 @@ If a request passes this line twice, as with a second endpoint or a forwarded pi
 line too, it is recorded once. Its time and `route` then start at the second line, so `route` lacks
 the prefix of the forward.
 
+By default each instance measures Phoenix requests from across the VM. To
+measure just one endpoint, give the instance its module:
+
+```elixir
+{VennacorMetrics, endpoint: ShopWeb.Endpoint, http_requests: true}
+```
+
+Use separate registries for separate endpoints. The setting selects both HTTP
+requests and Ecto request counts, including when only Ecto is enabled. It
+enables neither group by itself. Phoenix must identify the endpoint on each
+event. A start from another endpoint abandons any unfinished request in that
+process, so if A calls B and B emits a start, A records no sample for that
+request. Jobs, callbacks, LiveView and app-defined telemetry keep their own
+scopes. Queries in an enclosing job or callback can still count in that scope.
+
+Remove `endpoint` before downgrading to 0.1.0 or to resume VM-wide collection.
+When rolling back a split across two registries, disable these groups on the
+extra instance to avoid collecting the same requests twice.
+
 With `debug_errors: true`, which Phoenix sets in `dev`, missing pages, throws, exits and
 unreadable bodies are not recorded, because Phoenix then sends no event for them. With any setting,
 a request is not recorded if the controller returns the `conn` without sending an answer: the server

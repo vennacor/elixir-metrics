@@ -24,6 +24,7 @@ defmodule VennacorMetrics.Settings do
     :registry,
     :shared,
     :telemetry,
+    :endpoint,
     :http_requests,
     :browser,
     :jobs,
@@ -62,6 +63,16 @@ defmodule VennacorMetrics.Settings do
 
     telemetry = Keyword.get(options, :telemetry, [])
     ensure(proper_list?(telemetry), "telemetry must be a list of definitions")
+
+    endpoint = options[:endpoint]
+
+    if Keyword.has_key?(options, :endpoint) do
+      ensure(
+        is_atom(endpoint) and Code.ensure_loaded?(endpoint) and
+          function_exported?(endpoint, :server_info, 1),
+        "endpoint must be a Phoenix endpoint module"
+      )
+    end
 
     http_requests = http_requests(Keyword.get(options, :http_requests, false))
     http_definitions = if http_requests, do: Http.definitions(http_requests), else: []
@@ -205,6 +216,7 @@ defmodule VennacorMetrics.Settings do
       vm_metrics: vm_metrics,
       shared: shared,
       telemetry: telemetry,
+      endpoint: endpoint,
       http_requests: http_requests,
       browser: browser,
       jobs: jobs,

@@ -68,6 +68,103 @@ defmodule VennacorMetrics.HttpTest do
     on_exit(fn -> Logger.configure(level: level) end)
   end
 
+  test "rejected starts and terminals clear selected requests, while malformed events preserve defaults" do
+    selected = Instances.start(endpoint: Endpoint, http_requests: [outcomes: true])
+    unfiltered = Instances.start(http_requests: true)
+    conn = Plug.Test.conn(:get, "/private/1") |> Plug.Conn.put_status(200)
+    accepted = %{conn: Plug.Conn.put_private(conn, :phoenix_endpoint, Endpoint)}
+    foreign = %{conn: Plug.Conn.put_private(conn, :phoenix_endpoint, OtherEndpoint)}
+
+    for event <- [:start, :stop, :error], metadata <- [foreign, %{conn: conn}, %{}] do
+      endpoint_event(:start, accepted)
+      endpoint_event(event, metadata)
+      endpoint_event(:stop, accepted)
+      refute VennacorMetrics.render(selected) =~ "http_request_duration_seconds_count"
+    end
+
+    endpoint_event(:start, accepted)
+
+    :telemetry.execute([:phoenix, :router_dispatch, :start], %{}, %{
+      conn: accepted.conn,
+      route: "/private/:id",
+      plug: __MODULE__
+    })
+
+    :telemetry.execute([:phoenix, :router_dispatch, :start], %{}, %{
+      conn: foreign.conn,
+      route: "/foreign",
+      plug: __MODULE__
+    })
+
+    :telemetry.execute([:phoenix, :router_dispatch, :exception], %{}, %{
+      conn: foreign.conn,
+      reason: :timeout
+    })
+
+    endpoint_event(:stop, accepted)
+
+    assert VennacorMetrics.render(selected) =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/private/:id",status="200"} 1\n)
+
+    assert VennacorMetrics.render(unfiltered) =~
+             ~s(http_request_duration_seconds_count{method="GET",route="/private/:id/foreign",status="200"} 1\n)
+
+    assert VennacorMetrics.render(selected) =~
+             ~s(http_request_outcomes_total{method="GET",route="/private/:id",status_class="2xx",outcome="response"} 1\n)
+
+    unmatched =
+      ~s(http_request_duration_seconds_count{method="GET",route="unmatched",status="200"})
+
+    [_, count] =
+      Regex.run(~r/^#{Regex.escape(unmatched)} (\d+)$/m, VennacorMetrics.render(unfiltered))
+
+    endpoint_event(:start, accepted)
+    for event <- [:start, :stop, :error], do: endpoint_event(event, %{})
+    endpoint_event(:stop, accepted)
+
+    refute VennacorMetrics.render(selected) =~ ~s(route="unmatched")
+    assert VennacorMetrics.render(unfiltered) =~ "#{unmatched} #{String.to_integer(count) + 1}\n"
+  end
+
+  test "a late terminal after restart only finishes an unfiltered request" do
+    metadata = %{
+      conn:
+        Plug.Test.conn(:get, "/")
+        |> Plug.Conn.put_status(200)
+        |> Plug.Conn.put_private(:phoenix_endpoint, Endpoint)
+    }
+
+    for {before, after_restart} <- [
+          {[endpoint: Endpoint], [endpoint: Endpoint]},
+          {[], [endpoint: Endpoint]},
+          {[], []}
+        ] do
+      instance = Instances.start([http_requests: true] ++ before)
+      endpoint_event(:start, metadata)
+      stop_supervised!(instance)
+      start_supervised!(Instances.spec([http_requests: true] ++ after_restart, instance))
+      endpoint_event(:stop, metadata)
+      metric = "http_request_duration_seconds_count"
+      assert String.contains?(VennacorMetrics.render(instance), metric) == (after_restart == [])
+      endpoint_event(:start, metadata)
+      endpoint_event(:stop, metadata)
+      count = if after_restart == [], do: 2, else: 1
+
+      assert VennacorMetrics.render(instance) =~
+               ~s(#{metric}{method="GET",route="unmatched",status="200"} #{count}\n)
+
+      stop_supervised!(instance)
+    end
+  end
+
+  defp endpoint_event(:error, metadata) do
+    :telemetry.execute([:phoenix, :error_rendered], %{}, Map.merge(metadata, %{status: 500}))
+  end
+
+  defp endpoint_event(event, metadata) do
+    :telemetry.execute([:phoenix, :endpoint, event], %{}, metadata)
+  end
+
   for {server, adapter} <- @servers do
     describe "on #{server}," do
       @describetag server: server
