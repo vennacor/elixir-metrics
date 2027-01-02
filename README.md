@@ -408,6 +408,9 @@ does not measure websocket work or channels; see Phoenix LiveView below for call
 ## Plain Plug requests
 
 Start `{VennacorMetrics, http_requests: true}` under your supervisor.
+Leave `endpoint` unset on this instance. An instance that selects a Phoenix
+endpoint ignores plain Plug requests even when you wrap them.
+
 In a `Plug.Router` handler, wrap the responder with its route template.
 
 ```elixir
