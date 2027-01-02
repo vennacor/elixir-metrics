@@ -47,7 +47,7 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
   end
 
   defp parse(source) do
-    case Code.string_to_quoted(source, columns: true) do
+    case Code.string_to_quoted(source, columns: true, emit_warnings: false) do
       {:ok, ast} -> {:ok, ast}
       {:error, _} -> {:error, "Could not parse the source file."}
     end
@@ -92,11 +92,12 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
 
   defp supervisor_alias?(_), do: false
 
-  defp alias_module({:__aliases__, _, parts}) do
+  @doc false
+  def alias_module({:__aliases__, _, parts}) do
     if Enum.all?(parts, &is_atom/1), do: Module.concat(parts)
   end
 
-  defp alias_module(_), do: nil
+  def alias_module(_), do: nil
 
   defp contains?(ast, predicate) do
     {_, found} =
@@ -105,7 +106,30 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
     found
   end
 
-  defp endpoint(children, app) do
+  @doc false
+  def phoenix_source(app) do
+    with {:ok, mix, _} <- read_source("mix.exs"),
+         {:ok, {:defmodule, _, [_, [do: body]]}} <- parse(mix),
+         [options] <-
+           for(
+             {:def, _, [{:application, _, args}, [do: options]]} <- expressions(body),
+             args in [nil, []],
+             do: options
+           ),
+         true <- Keyword.keyword?(options),
+         {name, _} <- options[:mod],
+         module when not is_nil(module) <- alias_module(name),
+         {:ok, text, _} <- read_source(module_path(module)),
+         {:ok, source} <- parse(text),
+         {:ok, _, children} <- supervision(source, module),
+         {:ok, endpoint, nodes} <- endpoint_source(children, app) do
+      {:ok, children, endpoint, nodes}
+    else
+      _ -> :unsupported
+    end
+  end
+
+  defp endpoint_source(children, app) do
     modules = Enum.map(children, &alias_module/1)
 
     with [endpoint] <- Enum.filter(modules, &String.ends_with?(Atom.to_string(&1), ".Endpoint")),
@@ -117,7 +141,15 @@ defmodule Mix.Tasks.VennacorMetrics.Install do
            Enum.any?(nodes, fn
              {:use, _, [{:__aliases__, _, [:Phoenix, :Endpoint]}, [otp_app: ^app]]} -> true
              _ -> false
-           end),
+           end) do
+      {:ok, endpoint, nodes}
+    else
+      _ -> :unsupported
+    end
+  end
+
+  defp endpoint(children, app) do
+    with {:ok, _, nodes} <- endpoint_source(children, app),
          true <-
            Enum.count(nodes, fn
              {:plug, _,
